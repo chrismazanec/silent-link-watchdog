@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Settings</h1>
+<p class="muted">Saved to the database and applied on the next poll — no restart needed.</p>
+<form method="post" action="/settings">
+  <div class="card">
+    {% for f in fields %}
+      <label for="{{ f.key }}">{{ f.label }}</label>
+      {% if f.kind in ('int', 'optint') %}
+        <input type="number" step="1" id="{{ f.key }}" name="{{ f.key }}" value="{{ f.value }}">
+      {% elif f.kind == 'float' %}
+        <input type="number" step="any" id="{{ f.key }}" name="{{ f.key }}" value="{{ f.value }}">
+      {% elif f.key == 'ntfy_topic' %}
+        <div class="topic-row">
+          <input type="text" id="{{ f.key }}" name="{{ f.key }}" value="{{ f.value }}"
+                 placeholder="click Generate for an unguessable topic">
+          <button type="button" id="gen-topic" onclick="genTopic()">Generate</button>
+        </div>
+        <p class="muted">256 bits of randomness — unguessable. Anyone who knows the
+          exact topic can read your alerts, so keep it secret like a password.
+          Don't forget to Save, then subscribe to it in the ntfy app.</p>
+      {% else %}
+        <input type="text" id="{{ f.key }}" name="{{ f.key }}" value="{{ f.value }}">
+      {% endif %}
+    {% endfor %}
+  </div>
+  <button type="submit">Save settings</button>
+</form>
+
+<script>
+// Generate a 256-bit topic using the browser's CSPRNG (Web Crypto), encoded
+// url-safe so it's a valid ntfy topic name. 2^256 ~= 1.2e77 possibilities.
+function genTopic() {
+  const bytes = new Uint8Array(32);                 // 32 bytes = 256 bits
+  crypto.getRandomValues(bytes);
+  let b64 = btoa(String.fromCharCode.apply(null, bytes))
+    .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  document.getElementById('ntfy_topic').value = 'silentlink-' + b64;
+}
+</script>
+{% endblock %}

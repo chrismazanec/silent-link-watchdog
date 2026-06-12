@@ -1,0 +1,94 @@
+# silent.link monitor — single-manifest v1 deployment.
+# Edit the Secret, the image, and the OIDC issuer/redirect for your cluster.
+#
+# Auth boundary: /metrics and /healthz are unauthenticated but only reachable
+# in-cluster (no Ingress rule below exposes them). Everything else is OIDC-gated.
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: silentlink
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: silentlink-secrets
+  namespace: silentlink
+type: Opaque
+stringData:
+  # Generate: python -c "import secrets; print(secrets.token_urlsafe(48))"
+  COOKIE_SECRET: "CHANGE-ME-long-random-string"
+  OIDC_ISSUER: "https://auth.example.com/realms/main"
+  OIDC_CLIENT_ID: "silentlink-monitor"
+  OIDC_CLIENT_SECRET: "CHANGE-ME"
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: silentlink-data
+  namespace: silentlink
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: silentlink-monitor
+  namespace: silentlink
+spec:
+  replicas: 1                 # single writer — SQLite on RWO PVC
+  strategy:
+    type: Recreate            # never two pods on one PVC
+  selector:
+    matchLabels: { app: silentlink-monitor }
+  template:
+    metadata:
+      labels: { app: silentlink-monitor }
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001
+      containers:
+        - name: app
+          image: ghcr.io/nktrjsk/silentlink-monitor:latest
+          ports:
+            - { name: http, containerPort: 8080 }
+          env:
+            - { name: DB_PATH, value: /data/silentlink.db }
+            - { name: PORT, value: "8080" }
+            - { name: OIDC_SCOPES, value: "openid email profile" }
+          envFrom:
+            - secretRef: { name: silentlink-secrets }
+          volumeMounts:
+            - { name: data, mountPath: /data }
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            initialDelaySeconds: 10
+            periodSeconds: 30
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 15
+          resources:
+            requests: { cpu: 25m, memory: 64Mi }
+            limits: { memory: 192Mi }
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: silentlink-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: silentlink-monitor
+  namespace: silentlink
+  labels: { app: silentlink-monitor }
+spec:
+  selector: { app: silentlink-monitor }
+  ports:
+    - { name: http, port: 80, targetPort: http }
+# Prometheus can scrape http://silentlink-monitor.silentlink.svc/metrics in-cluster.
+# Expose the UI via your own Ingress (path "/") — do NOT expose /metrics publicly.

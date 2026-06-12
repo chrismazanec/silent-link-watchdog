@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+.venv/
+data/
+*.db
+*.db-wal
+*.db-shm
+.env
+.pytest_cache/
+.playwright-mcp/
+
+# Reverse-engineered silent.link API notes — kept local, not published.
+silentlink-balance-api.md

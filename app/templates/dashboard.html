@@ -1,0 +1,85 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="row">
+  <h1>Dashboard</h1>
+  <span class="spacer" style="flex:1"></span>
+  <span class="muted" id="next-update"
+        {% if next_poll_in is not none %}data-secs="{{ next_poll_in }}"{% endif %}
+        title="polling cadence: every {{ cadence }}">
+    {% if next_poll_in is not none %}next update soon{% else %}idle{% endif %}
+  </span>
+  <form class="inline" method="post" action="/poll-now"><button>Poll now</button></form>
+  <form class="inline" method="post" action="/test-notify"><button>Test ntfy</button></form>
+</div>
+
+<script>
+(function () {
+  var el = document.getElementById('next-update');
+  if (!el || el.dataset.secs === undefined) return;
+  var secs = parseInt(el.dataset.secs, 10);
+  function fmt(s) {
+    if (s <= 0) return 'updating…';
+    var m = Math.floor(s / 60), r = s % 60;
+    return 'next update in ' + (m > 0 ? (m + 'm ' + (r < 10 ? '0' : '') + r + 's') : (s + 's'));
+  }
+  function tick() {
+    el.textContent = fmt(secs);
+    if (secs <= 0) { setTimeout(function () { location.reload(); }, 3000); return; }
+    secs -= 1;
+    setTimeout(tick, 1000);
+  }
+  tick();
+})();
+</script>
+
+{% if not sims %}
+  <div class="card">
+    No SIMs yet. <a href="/sims">Add one</a> to start monitoring.
+  </div>
+{% endif %}
+
+{% for s in sims %}
+  <div class="card">
+    <div class="row">
+      <strong>{{ s.row['name'] }}</strong>
+      {% if s.row['enabled'] %}<span class="pill on">enabled</span>
+      {% else %}<span class="pill off">disabled</span>{% endif %}
+      {% if s.row['plan_name'] %}<span class="muted">{{ s.row['plan_name'] }}</span>{% endif %}
+      <span class="spacer" style="flex:1"></span>
+      {% if s.state['auth_notified'] %}<span class="pill pri-max">auth error</span>
+      {% elif s.state['outage_notified'] %}<span class="pill pri-high">outage</span>{% endif %}
+    </div>
+    {% if s.balance is not none %}
+      <div class="balance">${{ '%.2f'|format(s.balance) }}</div>
+      {{ s.spark|safe }}
+      <div class="muted">
+        last carrier update: {{ s.latest['last_update'] or '—' }}
+        {% if s.latest['last_mcc'] %} · last network MCC {{ s.latest['last_mcc'] }}{% endif %}
+      </div>
+    {% else %}
+      <div class="muted">no balance data yet</div>
+    {% endif %}
+    {% if s.row['paidby'] %}<div class="muted">paid through {{ s.row['paidby'][:10] }}</div>{% endif %}
+  </div>
+{% endfor %}
+
+{% if events %}
+<h2>Recent alerts</h2>
+<div class="card">
+  <table>
+    <thead><tr><th>When (UTC)</th><th>SIM</th><th>Alert</th><th></th></tr></thead>
+    <tbody>
+    {% for e in events %}
+      <tr>
+        <td class="muted">{{ e['created_at'] }}</td>
+        <td>{{ e['sim_name'] or '—' }}</td>
+        <td>{{ e['title'] }}
+          <div class="muted">{{ e['body'] }}</div></td>
+        <td><span class="pill {% if e['priority']=='max' %}pri-max{% elif e['priority']=='high' %}pri-high{% endif %}">{{ e['priority'] }}</span></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+{% endblock %}

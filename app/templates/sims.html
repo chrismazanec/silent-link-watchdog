@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>SIMs</h1>
+
+<div class="card">
+  <h2>Add a SIM</h2>
+  <form method="post" action="/sims">
+    <label>Name</label>
+    <input type="text" name="name" placeholder="e.g. travel eSIM" required>
+    <label>silent.link token</label>
+    <input type="text" name="token" placeholder="token from the order URL" required>
+    <p class="muted">The token is the only credential for this SIM and is stored as a
+      secret. It is never shown again, logged, or included in notifications.</p>
+    <button type="submit">Add SIM</button>
+  </form>
+</div>
+
+{% for sim in sims %}
+  <div class="card">
+    <div class="row">
+      <strong>{{ sim['name'] }}</strong>
+      {% if sim['enabled'] %}<span class="pill on">enabled</span>
+      {% else %}<span class="pill off">disabled</span>{% endif %}
+      <span class="spacer" style="flex:1"></span>
+      <form class="inline" method="post" action="/sims/{{ sim['id'] }}/toggle">
+        <button>{{ 'Disable' if sim['enabled'] else 'Enable' }}</button>
+      </form>
+      <form class="inline" method="post" action="/sims/{{ sim['id'] }}/delete"
+            onsubmit="return confirm('Delete {{ sim['name'] }}? Balance history is removed too.');">
+        <button class="btn-danger">Delete</button>
+      </form>
+    </div>
+    <div class="grid2 muted" style="margin-top:.5rem">
+      <div>Plan: {{ sim['plan_name'] or '—' }}</div>
+      <div>Number: {{ sim['msisdn'] or '—' }}</div>
+      <div>IMSI: {{ sim['imsi'] or '— (resolved on first poll)' }}</div>
+      <div>Paid through: {{ sim['paidby'][:10] if sim['paidby'] else '—' }}</div>
+    </div>
+  </div>
+{% endfor %}
+{% endblock %}

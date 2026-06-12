@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}silent.link monitor{% endblock %}</title>
+  <style>
+    :root { color-scheme: light dark; }
+    * { box-sizing: border-box; }
+    body { font: 15px/1.5 system-ui, sans-serif; margin: 0;
+           background: Canvas; color: CanvasText; }
+    header { display: flex; align-items: center; gap: 1.2rem;
+             padding: .8rem 1.2rem; border-bottom: 1px solid #8884; }
+    header a { text-decoration: none; color: inherit; opacity: .75; }
+    header a:hover, header a.active { opacity: 1; }
+    header .brand { font-weight: 600; opacity: 1; }
+    header .spacer { flex: 1; }
+    main { max-width: 880px; margin: 0 auto; padding: 1.5rem 1.2rem 4rem; }
+    h1 { font-size: 1.3rem; } h2 { font-size: 1.05rem; }
+    .card { border: 1px solid #8884; border-radius: 10px; padding: 1rem 1.1rem;
+            margin: .9rem 0; }
+    .row { display: flex; align-items: baseline; gap: .6rem; flex-wrap: wrap; }
+    .balance { font-size: 1.8rem; font-weight: 600; }
+    .muted { opacity: .6; font-size: .85rem; }
+    .spark { color: #4a90d9; display: block; margin: .4rem 0; }
+    table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+    th, td { text-align: left; padding: .35rem .5rem; border-bottom: 1px solid #8883; }
+    input[type=text], input[type=number] { width: 100%; padding: .4rem .5rem;
+            border: 1px solid #8886; border-radius: 6px; background: Canvas; color: inherit; }
+    label { display: block; margin: .6rem 0 .2rem; font-size: .85rem; opacity: .8; }
+    button, .btn { font: inherit; padding: .4rem .8rem; border-radius: 6px;
+            border: 1px solid #8886; background: #4a90d922; color: inherit; cursor: pointer; }
+    button:hover { background: #4a90d944; }
+    .btn-danger { background: #d9534f22; }
+    form.inline { display: inline; }
+    .pill { font-size: .75rem; padding: .1rem .5rem; border-radius: 999px;
+            border: 1px solid #8886; }
+    .pill.on { background: #5cb85c33; } .pill.off { background: #8882; }
+    .pri-max { color: #d9534f; } .pri-high { color: #e8a13a; }
+    .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: .4rem 1rem; }
+    .topic-row { display: flex; gap: .5rem; }
+    .topic-row input { flex: 1; }
+    .topic-row button { white-space: nowrap; }
+    .toasts { position: fixed; top: 1rem; right: 1rem; z-index: 1000;
+              display: flex; flex-direction: column; gap: .5rem; max-width: 360px; }
+    .toast { padding: .6rem .9rem; border-radius: 8px; border: 1px solid #8886;
+             background: Canvas; box-shadow: 0 2px 10px #0004;
+             animation: toastin .25s ease; }
+    .toast-success { border-color: #5cb85c; background: #5cb85c22; }
+    .toast-error   { border-color: #d9534f; background: #d9534f22; }
+    .toast-info    { border-color: #4a90d9; background: #4a90d922; }
+    @keyframes toastin { from { transform: translateX(24px); opacity: 0; }
+                         to { transform: none; opacity: 1; } }
+    @media (max-width: 560px) { .grid2 { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <header>
+    <a class="brand" href="/">silent.link monitor</a>
+    <a href="/" {% if request.url.path == '/' %}class="active"{% endif %}>Dashboard</a>
+    <a href="/sims" {% if request.url.path.startswith('/sims') %}class="active"{% endif %}>SIMs</a>
+    <a href="/settings" {% if request.url.path == '/settings' %}class="active"{% endif %}>Settings</a>
+    <span class="spacer"></span>
+    {% if user %}<span class="muted">{{ user.get('email') or user.get('name') or user.get('sub') }}</span>
+    <a href="/logout">Logout</a>{% endif %}
+  </header>
+  <main>
+    {% block content %}{% endblock %}
+  </main>
+
+  {% set _flashes = flashes if flashes is defined else [] %}
+  {% if _flashes %}
+  <div class="toasts" id="toasts">
+    {% for f in _flashes %}
+      <div class="toast toast-{{ f.level }}">{{ f.text }}</div>
+    {% endfor %}
+  </div>
+  <script>
+    // Auto-dismiss toasts after a few seconds (errors linger a bit longer).
+    (function () {
+      var box = document.getElementById('toasts');
+      if (!box) return;
+      var hasError = box.querySelector('.toast-error');
+      setTimeout(function () {
+        box.style.transition = 'opacity .5s';
+        box.style.opacity = '0';
+        setTimeout(function () { box.remove(); }, 500);
+      }, hasError ? 8000 : 4000);
+      box.addEventListener('click', function () { box.remove(); });  // click to dismiss
+    })();
+  </script>
+  {% endif %}
+</body>
+</html>

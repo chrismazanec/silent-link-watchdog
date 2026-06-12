@@ -1,0 +1,24 @@
+FROM python:3.12-slim
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    DB_PATH=/data/silentlink.db \
+    PORT=8080
+
+WORKDIR /app
+
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY app ./app
+
+# Balance history + config live here; mount a PVC at /data in k8s.
+RUN mkdir -p /data && useradd -u 10001 -r app && chown -R app /data /app
+USER app
+
+EXPOSE 8080
+# /healthz is unauthenticated and cheap — use it as the container healthcheck.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/healthz').status==200 else 1)"
+
+CMD ["python", "-m", "app"]
