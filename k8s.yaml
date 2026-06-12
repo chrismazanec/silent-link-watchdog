@@ -1,4 +1,6 @@
-# silent.link monitor — single-manifest v1 deployment.
+# silent-link-watchdog — single-manifest deployment (the simple path; see
+# deploy/helm/ for the chart). Object names keep the original "silentlink-monitor"
+# naming so existing deployments roll forward in place.
 # Edit the Secret, the image, and the OIDC issuer/redirect for your cluster.
 #
 # Auth boundary: /metrics and /healthz are unauthenticated but only reachable
@@ -54,7 +56,7 @@ spec:
         fsGroup: 10001
       containers:
         - name: app
-          image: ghcr.io/nktrjsk/silentlink-monitor:latest
+          image: ghcr.io/nktrjsk/silent-link-watchdog:latest
           ports:
             - { name: http, containerPort: 8080 }
           env:

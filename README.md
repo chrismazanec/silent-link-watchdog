@@ -1,13 +1,9 @@
-# silent.link balance monitor (v1)
+# silent-link-watchdog
 
 A small self-hosted web app that watches the balance of one or more
-[silent.link](https://silent.link) eSIMs and pushes [ntfy](https://ntfy.sh)
-notifications when the balance runs low or drops fast. Built for a personal home
-Kubernetes cluster.
-
-> **v1 scope.** Personal prototype. OIDC is required (or disabled for a trusted
-> box). v2 — pluggable auth/notifiers, Helm chart, `.onion` routing — is
-> deferred. See `silentlink-balance-api.md` for the reverse-engineered API.
+[silent.link](https://silent.link) eSIMs and alerts you — via
+[ntfy](https://ntfy.sh) push and/or a webhook (Slack/Discord/generic) — when
+the balance runs low or drops fast.
 
 ## What it does
 
@@ -21,36 +17,129 @@ Kubernetes cluster.
   alert only after they persist, with a recovery message afterward.
 - **Daily summary** and a **paid-by expiry** warning.
 - Server-rendered dashboard (balance, sparkline, recent alerts), SIM management,
-  and a settings page — all OIDC-gated.
+  and a settings page — all auth-gated.
 - Prometheus `/metrics` and `/healthz`, unauthenticated and cluster-internal.
+- Optional **Tor routing** for the polling traffic.
 
 ## Security
 
 The silent.link token is the **only** credential for a SIM — anyone with it can
 read its balance. So: tokens are stored as secrets, never logged (only an
-8-char fingerprint), and **never** placed in a notification body or as a
-click-through link. ntfy topics should be long and unguessable — treat them
-like a password.
+8-char fingerprint), and **never** placed in a notification payload or as a
+click-through link, regardless of notification backend. ntfy topics should be
+long and unguessable — treat them like a password. The app stores balance
+history locally in SQLite and sends nothing anywhere except your configured
+notification backends.
 
-## Run it locally (mock, no network, no login)
+## Quick start (mock, no network, no login)
 
 ```bash
 uv sync
 uv run python -m app --mock          # http://localhost:8080
 ```
 
-`--mock` serves synthetic data and disables OIDC. The mock SIM drains over a few
-polls with a scripted spike, so you can watch the alert paths fire.
+`--mock` serves synthetic data and disables auth. The mock SIM drains over a
+few polls with a scripted spike, so you can watch the alert paths fire.
 
-## Run against the real API
+## Quick start (docker compose)
 
 ```bash
-cp .env.example .env                 # set COOKIE_SECRET + OIDC_*
+cd deploy/compose
+cp .env.example .env                 # set AUTH_PASSWORD + COOKIE_SECRET
+docker compose up -d                 # http://localhost:8080
+```
+
+Then add your SIM (name + token) under **SIMs** and configure notifications
+under **Settings**.
+
+## Auth modes
+
+Set `AUTH_MODE` (env):
+
+| mode | behaviour |
+|---|---|
+| `oidc` (default) | Redirect login via any OIDC provider (`OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`) |
+| `password` | Single shared password: `AUTH_PASSWORD` (plain) or `AUTH_PASSWORD_HASH` |
+| `none` | No login. **Trusted/private networks only** — anyone who can reach the UI can read balances and change settings |
+
+Generate a password hash (PBKDF2-SHA256, stdlib only):
+
+```bash
+uv run python -m app --hash-password
+# paste the printed value into AUTH_PASSWORD_HASH
+```
+
+The legacy `AUTH_DISABLED=1` still works (same as `AUTH_MODE=none`) but is
+deprecated; an explicit `AUTH_MODE` always wins.
+
+## Notifications
+
+Configured at runtime under **Settings** — no restart needed. Alerts fan out to
+every configured backend; delivery is retried on the next poll only if *all*
+backends fail.
+
+- **ntfy** — server, topic, optional bearer token.
+- **Webhook** — one URL. Slack (`hooks.slack.com`) and Discord
+  (`discord.com/api/webhooks/…`) incoming webhooks are detected automatically
+  and get their native payload. Anything else receives generic JSON:
+
+  ```json
+  {"title": "…", "body": "…", "priority": "high", "tags": ["warning"]}
+  ```
+
+  with an optional `Authorization: Bearer <token>` header (generic format only).
+
+## Tor / .onion routing
+
+Polling traffic can be routed through a SOCKS proxy. silent.link publicly
+advertises a Tor mirror, so you can keep balance checks off the clearnet
+entirely:
+
+```bash
+SILENTLINK_PROXY=socks5://127.0.0.1:9050
+SILENTLINK_BASE_URL=http://silentlnit5ryavvfz5vw7s4qg62jujd666lnc4tg2chj64zuwuqtvqd.onion
+```
+
+- **compose**: `docker compose --profile tor up -d` starts a Tor sidecar; set
+  `SILENTLINK_PROXY=socks5://tor:9050` in `.env`.
+- **Helm**: `--set tor.enabled=true` adds the sidecar and wires the proxy
+  automatically; set `silentlink.baseUrl` for the onion mirror.
+
+## Deploy
+
+### Helm
+
+```bash
+helm install watchdog deploy/helm/silent-link-watchdog \
+  --namespace watchdog --create-namespace \
+  --set image.tag=<version> \
+  --set authMode=password \
+  --set secrets.COOKIE_SECRET=$(python3 -c "import secrets; print(secrets.token_urlsafe(48))") \
+  --set secrets.AUTH_PASSWORD_HASH='<from --hash-password>'
+```
+
+Or point `existingSecret` at a Secret you manage. Pin `image.tag` to a release
+(e.g. `2026.06`) — the default `latest` is for kicking the tires.
+
+### Raw manifest
+
+`k8s.yaml` is a single-file deployment (Namespace + Secret + PVC + Deployment +
+Service): fill the Secret, `kubectl apply -f k8s.yaml`, expose `/` via your
+Ingress. Do **not** expose `/metrics` publicly — scrape it in-cluster.
+
+### Local against the real API
+
+```bash
+cp .env.example .env                 # set AUTH_MODE, COOKIE_SECRET, …
 uv run python -m app                 # then add your SIM token in the UI
 ```
 
-Configure the ntfy server/topic and thresholds under **Settings**, then add a
-SIM (name + token) under **SIMs**.
+## Configuration
+
+Bootstrap (env / Secret): `DB_PATH`, `PORT`, `HOST`, `COOKIE_SECRET`,
+`AUTH_MODE`, `AUTH_PASSWORD[_HASH]`, `OIDC_*`, `SILENTLINK_BASE_URL`,
+`SILENTLINK_PROXY`, `MOCK`. Everything else (SIM tokens, thresholds, polling,
+notification backends) lives in the database and is edited in the UI.
 
 ## Tests
 
@@ -58,17 +147,7 @@ SIM (name + token) under **SIMs**.
 uv run pytest
 ```
 
-## Deploy to Kubernetes
+## Releases
 
-1. Build & push the image; set it in `k8s.yaml`.
-2. Fill the `Secret` (`COOKIE_SECRET`, `OIDC_*`).
-3. `kubectl apply -f k8s.yaml`.
-4. Expose `/` via your Ingress. Do **not** expose `/metrics` publicly — scrape
-   it in-cluster.
-
-## Configuration
-
-Bootstrap (env / Secret): `DB_PATH`, `PORT`, `HOST`, `COOKIE_SECRET`,
-`OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_SCOPES`,
-`AUTH_DISABLED`, `MOCK`. Everything else lives in the database and is edited in
-the UI.
+See `RELEASE.md` and `CHANGELOG.md`. Images: `ghcr.io/nktrjsk/silent-link-watchdog`
+(multi-arch, published by CI on tags).

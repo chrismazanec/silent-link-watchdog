@@ -1,0 +1,11 @@
+apiVersion: v2
+name: silent-link-watchdog
+description: Self-hosted balance watchdog + alerter (ntfy/webhook) for silent.link eSIMs
+type: application
+home: https://github.com/nktrjsk/silent-link-watchdog
+sources:
+  - https://github.com/nktrjsk/silent-link-watchdog
+# Chart version (bumped on chart changes, independent of the app).
+version: 0.1.0
+# Informational; the image tag is set in values.yaml (defaults to "latest").
+appVersion: "latest"

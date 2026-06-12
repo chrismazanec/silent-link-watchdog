@@ -77,9 +77,15 @@ def _rl_reset(resp: httpx.Response) -> float | None:
 
 
 class SilentLinkClient:
-    def __init__(self, base_url: str = BASE_URL, timeout: float = 15.0):
+    def __init__(self, base_url: str = BASE_URL, timeout: float | None = None,
+                 proxy: str | None = None):
         self.base_url = base_url.rstrip("/")
-        self._client = httpx.AsyncClient(base_url=self.base_url, headers=HEADERS, timeout=timeout)
+        if timeout is None:
+            timeout = 30.0 if proxy else 15.0  # Tor round-trips are slow
+        self._client = httpx.AsyncClient(
+            base_url=self.base_url, headers=HEADERS, timeout=timeout,
+            proxy=proxy or None,
+        )
 
     async def aclose(self) -> None:
         await self._client.aclose()
@@ -184,5 +190,11 @@ class MockClient:
         )
 
 
-def make_client(mock: bool) -> "SilentLinkClient | MockClient":
-    return MockClient() if mock else SilentLinkClient()
+def make_client(settings) -> "SilentLinkClient | MockClient":
+    """Build the client from bootstrap Settings (mock / base URL / SOCKS proxy)."""
+    if settings.mock:
+        return MockClient()
+    return SilentLinkClient(
+        base_url=settings.silentlink_base_url,
+        proxy=settings.silentlink_proxy or None,
+    )

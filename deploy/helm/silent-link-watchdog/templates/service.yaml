@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "watchdog.fullname" . }}
+  labels:
+    {{- include "watchdog.labels" . | nindent 4 }}
+spec:
+  selector:
+    {{- include "watchdog.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.service.port }}
+      targetPort: http
+# Prometheus can scrape /metrics via this Service in-cluster.
+# Do NOT route /metrics through a public Ingress.

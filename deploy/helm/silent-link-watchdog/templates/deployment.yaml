@@ -1,0 +1,105 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "watchdog.fullname" . }}
+  labels:
+    {{- include "watchdog.labels" . | nindent 4 }}
+spec:
+  replicas: 1                 # single writer — SQLite on RWO PVC
+  strategy:
+    type: Recreate            # never two pods on one PVC
+  selector:
+    matchLabels:
+      {{- include "watchdog.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "watchdog.selectorLabels" . | nindent 8 }}
+      annotations:
+        checksum/secret: {{ .Values.secrets | toYaml | sha256sum }}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001
+      containers:
+        - name: app
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: DB_PATH
+              value: /data/silentlink.db
+            - name: PORT
+              value: "8080"
+            - name: AUTH_MODE
+              value: {{ .Values.authMode | quote }}
+            {{- if .Values.silentlink.baseUrl }}
+            - name: SILENTLINK_BASE_URL
+              value: {{ .Values.silentlink.baseUrl | quote }}
+            {{- end }}
+            {{- if .Values.tor.enabled }}
+            - name: SILENTLINK_PROXY
+              value: "socks5://127.0.0.1:9050"
+            {{- else if .Values.silentlink.proxy }}
+            - name: SILENTLINK_PROXY
+              value: {{ .Values.silentlink.proxy | quote }}
+            {{- end }}
+            {{- range $k, $v := .Values.env }}
+            - name: {{ $k }}
+              value: {{ $v | quote }}
+            {{- end }}
+          envFrom:
+            - secretRef:
+                name: {{ include "watchdog.secretName" . }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 15
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+        {{- if .Values.tor.enabled }}
+        - name: tor
+          image: {{ .Values.tor.image | quote }}
+          ports:
+            - name: socks
+              containerPort: 9050
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      volumes:
+        - name: data
+          {{- if .Values.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ .Values.persistence.existingClaim | default (printf "%s-data" (include "watchdog.fullname" .)) }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One-command release for silentlink-monitor (L0 personal tool).
+# One-command release for silent-link-watchdog.
 # See RELEASE.md for the model. Inspect/debug freely — this is meant to be read.
 #
 #   ./release.sh            # cut + ship a release
@@ -7,9 +7,13 @@
 #
 # Requires: uv, a container engine (docker/podman) logged in to ghcr.io,
 # and kubectl pointed at the home cluster.
+#
+# Known wart: pushing the tag also triggers .github/workflows/release.yml, which
+# rebuilds and overwrites the locally-pushed amd64 image with a multi-arch
+# manifest. Harmless (same commit), revisit if/when this script delegates to CI.
 set -euo pipefail
 
-IMAGE="ghcr.io/nktrjsk/silentlink-monitor"
+IMAGE="ghcr.io/nktrjsk/silent-link-watchdog"
 NAMESPACE="silentlink"
 DEPLOY="silentlink-monitor"
 ENGINE="${CONTAINER_ENGINE:-docker}"

@@ -1,0 +1,72 @@
+# Default values for silent-link-watchdog.
+
+image:
+  repository: ghcr.io/nktrjsk/silent-link-watchdog
+  # Pin a released version (e.g. "2026.06") for real deployments — "latest"
+  # is mutable and you won't know what you're running.
+  tag: latest
+  pullPolicy: Always
+
+# oidc | password | none. "none" is for trusted/private networks only —
+# anyone who can reach the UI can read balances and change settings.
+authMode: oidc
+
+# Recommended: reference a Secret you manage yourself. Expected keys (subset,
+# per authMode): COOKIE_SECRET, OIDC_ISSUER, OIDC_CLIENT_ID, OIDC_CLIENT_SECRET,
+# AUTH_PASSWORD or AUTH_PASSWORD_HASH (from `python -m app --hash-password`).
+existingSecret: ""
+
+# Or set them inline; non-empty entries are rendered into a chart-managed
+# Secret. Don't commit real values to a public values file.
+secrets:
+  COOKIE_SECRET: ""
+  OIDC_ISSUER: ""
+  OIDC_CLIENT_ID: ""
+  OIDC_CLIENT_SECRET: ""
+  AUTH_PASSWORD: ""
+  AUTH_PASSWORD_HASH: ""
+
+# Extra plain (non-secret) environment variables, e.g. OIDC_SCOPES.
+env: {}
+
+silentlink:
+  # Override the API endpoint. silent.link's publicly advertised Tor mirror:
+  # http://silentlnit5ryavvfz5vw7s4qg62jujd666lnc4tg2chj64zuwuqtvqd.onion
+  baseUrl: ""
+  # SOCKS proxy for polling, e.g. socks5://my-tor:9050. Set automatically
+  # to the sidecar when tor.enabled is true.
+  proxy: ""
+
+tor:
+  # Run a Tor SOCKS sidecar and route silent.link polling through it.
+  enabled: false
+  image: osminogin/tor-simple:latest
+
+persistence:
+  enabled: true
+  size: 1Gi
+  storageClass: ""
+  existingClaim: ""
+
+service:
+  port: 80
+
+ingress:
+  enabled: false
+  className: ""
+  host: ""
+  annotations: {}
+  tls: []
+  # - secretName: watchdog-tls
+  #   hosts: [watchdog.example.com]
+
+resources:
+  requests:
+    cpu: 25m
+    memory: 64Mi
+  limits:
+    memory: 192Mi
+
+nodeSelector: {}
+tolerations: []
+affinity: {}

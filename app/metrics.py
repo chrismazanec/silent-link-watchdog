@@ -30,6 +30,12 @@ alert_deliveries_failed_total = Counter(
     ["sim_id", "kind"],
     registry=REGISTRY,
 )
+notifications_total = Counter(
+    "silentlink_notifications_total",
+    "Notification send attempts, by backend and outcome",
+    ["backend", "outcome"],  # backend: ntfy | webhook; outcome: sent | failed
+    registry=REGISTRY,
+)
 last_poll_ts = Gauge(
     "silentlink_last_successful_poll_timestamp",
     "Unix time of last successful poll per SIM",

@@ -43,6 +43,10 @@ DEFAULTS: dict[str, Any] = {
     "ntfy_server": "https://ntfy.sh",
     "ntfy_topic": "",              # must be set before alerts can send
     "ntfy_token": "",             # optional bearer token for protected topics
+
+    # Webhook (generic JSON; Slack/Discord payloads auto-detected from the URL).
+    "webhook_url": "",
+    "webhook_token": "",          # optional bearer token, generic format only
 }
 
 # Default ntfy priority per alert situation. ntfy priorities: 1=min .. 5=max.

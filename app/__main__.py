@@ -1,4 +1,4 @@
-"""CLI entrypoint: `python -m app [--mock] [--host H] [--port N]`."""
+"""CLI entrypoint: `python -m app [--mock] [--host H] [--port N] [--hash-password]`."""
 
 from __future__ import annotations
 
@@ -8,13 +8,26 @@ import os
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(prog="silentlink-monitor")
+    parser = argparse.ArgumentParser(prog="silent-link-watchdog")
     parser.add_argument("--mock", action="store_true",
-                        help="use synthetic balance data; disables OIDC (local testing)")
+                        help="use synthetic balance data; disables auth (local testing)")
+    parser.add_argument("--hash-password", action="store_true",
+                        help="prompt for a password, print its AUTH_PASSWORD_HASH value, exit")
     parser.add_argument("--host", default=None)
     parser.add_argument("--port", type=int, default=None)
     parser.add_argument("--log-level", default=os.environ.get("LOG_LEVEL", "info"))
     args = parser.parse_args()
+
+    if args.hash_password:
+        import getpass
+
+        from .auth import hash_password
+
+        plain = getpass.getpass("Password to hash: ")
+        if not plain:
+            parser.error("empty password")
+        print(hash_password(plain))
+        return
 
     if args.mock:
         os.environ["MOCK"] = "1"

@@ -42,6 +42,8 @@ SETTINGS_FIELDS = [
     ("ntfy_server", "ntfy server URL", "str"),
     ("ntfy_topic", "ntfy topic", "str"),
     ("ntfy_token", "ntfy bearer token (optional)", "str"),
+    ("webhook_url", "Webhook URL (Slack/Discord auto-detected)", "str"),
+    ("webhook_token", "Webhook bearer token (generic format only)", "str"),
 ]
 
 
@@ -87,7 +89,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 task.cancel()
             db.close_db()
 
-    app = FastAPI(title="silent.link monitor", lifespan=lifespan)
+    app = FastAPI(title="silent.link watchdog", lifespan=lifespan)
     app.state.settings = settings
     app.add_middleware(SessionMiddleware, secret_key=settings.cookie_secret, same_site="lax")
     app.state.oauth = auth.create_oauth(settings)
@@ -113,14 +115,35 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def login(request: Request):
         if not settings.auth_enabled:
             return RedirectResponse("/", status_code=303)
+        if settings.auth_mode == "password":
+            if not settings.password_configured:
+                return PlainTextResponse(
+                    "AUTH_MODE=password but no password is set. Set AUTH_PASSWORD "
+                    "or AUTH_PASSWORD_HASH (see `python -m app --hash-password`).",
+                    status_code=503,
+                )
+            return templates.TemplateResponse(request, "login.html", {"error": None, "user": None})
         if request.app.state.oauth is None:
             return PlainTextResponse(
                 "OIDC is not configured. Set OIDC_ISSUER/OIDC_CLIENT_ID/"
-                "OIDC_CLIENT_SECRET (or AUTH_DISABLED=1 for a trusted box).",
+                "OIDC_CLIENT_SECRET, or pick another AUTH_MODE (password | none).",
                 status_code=503,
             )
         redirect_uri = request.url_for("auth_callback")
         return await request.app.state.oauth.oidc.authorize_redirect(request, redirect_uri)
+
+    @app.post("/login")
+    async def login_post(request: Request, password: str = Form("")):
+        if settings.auth_mode != "password":
+            return RedirectResponse("/login", status_code=303)
+        if settings.password_configured and auth.verify_password(password, settings):
+            request.session["user"] = {"sub": "local-admin", "name": "Admin"}
+            nxt = request.session.pop("next", "/")
+            return RedirectResponse(nxt, status_code=303)
+        await asyncio.sleep(0.5)  # damp online brute-force attempts
+        return templates.TemplateResponse(
+            request, "login.html", {"error": "Wrong password.", "user": None}, status_code=401,
+        )
 
     @app.get("/auth/callback", name="auth_callback")
     async def auth_callback(request: Request):
@@ -252,7 +275,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/test-notify")
     async def test_notify(request: Request, user: dict = Depends(auth.require_user)):
         result = await notify.send(
-            "silent.link monitor: test", "If you can read this, ntfy is wired up.",
+            "silent.link watchdog: test", "If you can read this, notifications are wired up.",
             priority="default", tags=["bell"],
         )
         models.log_event(None, "summary", "Test notification",

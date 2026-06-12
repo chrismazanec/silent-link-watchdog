@@ -1,6 +1,7 @@
 import pytest
 
-from app.silentlink import MockClient, make_client, token_fingerprint
+from app.config import Settings
+from app.silentlink import MockClient, SilentLinkClient, make_client, token_fingerprint
 
 
 def test_fingerprint_is_stable_and_not_the_token():
@@ -10,8 +11,32 @@ def test_fingerprint_is_stable_and_not_the_token():
     assert "Fs7418" not in fp
 
 
-def test_make_client_mock():
-    assert isinstance(make_client(True), MockClient)
+def test_make_client_mock(monkeypatch):
+    monkeypatch.setenv("MOCK", "1")
+    assert isinstance(make_client(Settings()), MockClient)
+
+
+async def test_make_client_passes_base_url_and_proxy(monkeypatch):
+    monkeypatch.delenv("MOCK", raising=False)
+    monkeypatch.setenv("AUTH_MODE", "none")
+    monkeypatch.setenv("SILENTLINK_BASE_URL", "http://example.onion/")
+    monkeypatch.setenv("SILENTLINK_PROXY", "socks5://127.0.0.1:9050")
+    client = make_client(Settings())
+    try:
+        assert isinstance(client, SilentLinkClient)
+        assert client.base_url == "http://example.onion"
+        # Proxied connections default to the generous Tor timeout.
+        assert client._client.timeout.connect == 30.0
+    finally:
+        await client.aclose()
+
+
+async def test_direct_client_keeps_short_timeout():
+    client = SilentLinkClient()
+    try:
+        assert client._client.timeout.connect == 15.0
+    finally:
+        await client.aclose()
 
 
 async def test_mock_client_drains_and_spikes():

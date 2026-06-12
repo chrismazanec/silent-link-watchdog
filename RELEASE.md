@@ -1,31 +1,46 @@
-# Release — silentlink-monitor
+# Release — silent-link-watchdog
 
-- **Layer**: L0 — personal tool (only you are affected by a bad release)
+- **Layer**: L1 — free public users (public repo, installable via Helm/compose)
 - **Versioning**: CalVer (`YYYY.0M`, patch `YYYY.0M.N`) — end-user app, not a depended-on API
 - **Staleness cap**: 3 weeks (ship what's on `main` even if no milestone is done)
-- **Release command**: `./release.sh` (`./release.sh --dry-run` for gates + version preview)
-- **Deploy target / rollback**: home k8s, image `ghcr.io/nktrjsk/silentlink-monitor`.
+- **Release command**: `./release.sh` (`./release.sh --dry-run` for gates + version preview).
+  Pushing the tag also triggers `.github/workflows/release.yml`: multi-arch image to ghcr +
+  GitHub Release from the CHANGELOG section.
+- **Deploy target / rollback**: home k8s, image `ghcr.io/nktrjsk/silent-link-watchdog`.
   Rollback: `kubectl -n silentlink rollout undo deployment/silentlink-monitor`
   (or `set image ... app=<previous-tag>`). Previous image tags stay in ghcr.
-- **Announce channels**: none (personal tool)
+  Releases cut before the v2 rename live in the old `silentlink-monitor` ghcr package.
+- **Announce channels**: GitHub release notes (generated from `CHANGELOG.md`)
 
-## Cycle (L0)
+## Cycle (L1)
 
-Trigger → **gate (tests green)** → cut (bump + annotated tag) → ship (build/push image,
-`kubectl apply`) → verify golden path on prod. No pre-release exposure, no changelog
-ceremony (`git log` is the record), no listen window. `release.sh` runs all of this.
+Trigger → **gate (CI green + full smoke list below — a failed item blocks; fix or
+descope, never waive)** → cut (CHANGELOG entry + bump + annotated tag) → ship
+(`release.sh`; CI publishes the multi-arch image + GitHub Release) → verify golden
+path on prod → **listen 24h** (GitHub issues + own usage) before starting new work.
 
-## Smoke list (golden path — run on prod after deploy)
-1. **Dashboard loads OIDC-gated and a SIM's current balance + sparkline render**  ← golden path
-2. **Poll-now** triggers a fresh data point (balance/timestamp updates)
-3. `/healthz` returns 200 and `/metrics` exposes the gauges (in-cluster)
+## Smoke list (run on a prod-like build before tagging; golden path again on prod)
 
-Mock self-check before tagging (optional, catches regressions offline):
-`uv run python -m app --mock` → watch the drain fire the low-balance ladder + spike alert.
+1. **Dashboard loads auth-gated and a SIM's current balance + sparkline render**  ← golden path
+2. Fresh **password-mode login**: `AUTH_MODE=password` redirects `/` → `/login`,
+   wrong password is rejected, correct password lands on the dashboard
+3. **Poll-now** triggers a fresh data point (balance/timestamp updates)
+4. **Test-notify** delivers to every configured backend (ntfy and/or webhook) and
+   the payload contains no token material
+5. Mock alert ladder: `uv run python -m app --mock` → drain fires the low-balance
+   ladder + spike alert
+6. `docker compose -f deploy/compose/docker-compose.yml config` validates and
+   `helm template deploy/helm/silent-link-watchdog` renders (CI also gates these)
+7. `/healthz` returns 200 and `/metrics` exposes the gauges (in-cluster)
 
-## Trigger to re-layer → L1
+## Launch checklist (first public release — complete before announcing anywhere)
 
-This stays L0 only while it's yours alone. Bump to **L1** (smoke list enforced as a gate,
-CHANGELOG → release notes, one-click rollback verified, 24h listen) the moment any of:
-real users get a URL, OIDC stops being mandatory, or you announce the (already-public, MIT)
-repo. That's the v2 "OSS hardening" line from the design notes.
+- [ ] Name and domain settled; deploy target chosen and rollback verified to actually work
+- [x] License chosen (MIT, in repo)
+- [ ] Privacy posture written down (README Security section covers tokens; add one line on
+      what the app itself stores/sends)
+- [ ] Install/onboarding path (compose quickstart) tested by someone who isn't you
+- [ ] Error reporting: decide explicitly (k8s logs + /metrics may be the answer — write it down)
+- [ ] "Good enough" bar defined as a finite checklist — launch when it's empty
+- [ ] Soft-launch first: one small community (e.g. a privacy/self-hosting forum thread)
+      before any broad announcement

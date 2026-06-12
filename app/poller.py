@@ -56,7 +56,7 @@ class Poller:
     async def run(self) -> None:
         log.info("poller starting (mock=%s)", self.settings.mock)
         # One client for the loop lifetime (keeps the connection pool warm).
-        client = make_client(self.settings.mock)
+        client = make_client(self.settings)
         try:
             while not self._stop.is_set():
                 try:

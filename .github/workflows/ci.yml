@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync
+      - run: uv run pytest -q
+
+  helm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - run: helm lint deploy/helm/silent-link-watchdog
+      - run: helm template smoke deploy/helm/silent-link-watchdog > /dev/null
+      - name: Render with everything enabled
+        run: >
+          helm template smoke deploy/helm/silent-link-watchdog
+          --set authMode=password --set tor.enabled=true
+          --set ingress.enabled=true --set ingress.host=w.example.com
+          --set secrets.COOKIE_SECRET=x > /dev/null
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false

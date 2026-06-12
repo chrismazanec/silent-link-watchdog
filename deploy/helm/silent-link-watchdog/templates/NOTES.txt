@@ -1,0 +1,24 @@
+silent-link-watchdog deployed.
+
+  Auth mode:  {{ .Values.authMode }}
+  Image:      {{ .Values.image.repository }}:{{ .Values.image.tag }}
+{{- if eq .Values.image.tag "latest" }}
+
+  WARNING: image.tag is "latest" (mutable). Pin a released version for real
+  deployments, e.g.:  --set image.tag=2026.06
+{{- end }}
+{{- if eq .Values.authMode "none" }}
+
+  WARNING: authMode=none — anyone who can reach the UI can read balances and
+  change settings. Only use on a trusted/private network.
+{{- end }}
+{{- if .Values.tor.enabled }}
+
+  Tor sidecar enabled; silent.link is polled via socks5://127.0.0.1:9050.
+{{- end }}
+
+UI (port-forward):
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "watchdog.fullname" . }} 8080:{{ .Values.service.port }}
+  open http://localhost:8080
+
+Do NOT expose /metrics publicly — scrape it in-cluster via the Service.

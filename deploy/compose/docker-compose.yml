@@ -1,0 +1,27 @@
+# silent-link-watchdog — docker-compose example.
+#
+#   cp .env.example .env   # then edit it
+#   docker compose up -d                  # direct connection
+#   docker compose --profile tor up -d    # poll silent.link via Tor
+#                                         # (set SILENTLINK_PROXY=socks5://tor:9050 in .env)
+services:
+  app:
+    image: ghcr.io/nktrjsk/silent-link-watchdog:latest
+    env_file: .env
+    ports:
+      - "8080:8080"
+    volumes:
+      # Named volume: inherits the image's /data ownership (uid 10001).
+      # A bind mount (./data:/data) works too but you must chown it to 10001.
+      - data:/data
+    restart: unless-stopped
+
+  tor:
+    # SOCKS-only Tor proxy. Swap in your own build if you'd rather not
+    # trust a third-party image.
+    image: osminogin/tor-simple:latest
+    profiles: ["tor"]
+    restart: unless-stopped
+
+volumes:
+  data:
