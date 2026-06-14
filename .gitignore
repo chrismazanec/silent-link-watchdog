@@ -11,3 +11,7 @@ data/
 
 # Reverse-engineered silent.link API notes — kept local, not published.
 silentlink-balance-api.md
+
+# Local tooling / skill artifacts — not part of the project.
+.impeccable/
+.github/skills/
