@@ -150,15 +150,59 @@ uv run python -m app                 # then add your SIM token in the UI
 
 ## Configuration
 
-Bootstrap (env / Secret): `DB_PATH`, `PORT`, `HOST`, `COOKIE_SECRET`,
-`AUTH_MODE`, `AUTH_PASSWORD[_HASH]`, `OIDC_*`, `SILENTLINK_BASE_URL`,
-`SILENTLINK_PROXY`, `MOCK`. Everything else (SIM tokens, thresholds, polling,
-notification backends) lives in the database and is edited in the UI.
+Bootstrap (env / Secret): `DB_PATH`, `DATABASE_URL`, `PORT`, `HOST`,
+`COOKIE_SECRET`, `AUTH_MODE`, `AUTH_PASSWORD[_HASH]`, `OIDC_*`,
+`SILENTLINK_BASE_URL`, `SILENTLINK_PROXY`, `MOCK`. Everything else (SIM
+tokens, thresholds, polling, notification backends) lives in the database and
+is edited in the UI.
+
+## Storage backends
+
+### SQLite (default — zero config)
+
+```
+DB_PATH=./data/silentlink.db   # default; directory is created automatically
+```
+
+No extra dependencies. A single file holds everything. Fine for personal use
+or small teams on a single host.
+
+### PostgreSQL (optional)
+
+Set `DATABASE_URL` to a `postgres://` or `postgresql://` URL and install the
+optional extra:
+
+```bash
+pip install "silent-link-watchdog[postgres]"
+# or: pip install "psycopg[binary]" psycopg_pool
+```
+
+```bash
+DATABASE_URL=postgresql://user:pass@localhost:5432/silentlink
+```
+
+When `DATABASE_URL` is set the app connects via a small connection pool
+(default min 1 / max 10, tunable with `PG_POOL_MIN` / `PG_POOL_MAX`). The
+schema is created automatically on first start. If `DATABASE_URL` is unset,
+`psycopg` is never imported and SQLite is used exactly as before.
+
+**compose example** — add to your `.env`:
+
+```dotenv
+DATABASE_URL=postgresql://watchdog:secret@db:5432/silentlink
+```
+
+And add a `db` service (standard `postgres:16-alpine` image) to your compose
+file, with `DB_PATH` left unset (ignored when `DATABASE_URL` is present).
 
 ## Tests
 
 ```bash
-uv run pytest
+uv run pytest                  # SQLite only, no server needed
+
+# Postgres integration tests (requires a running Postgres instance):
+TEST_DATABASE_URL=postgresql://user:pass@localhost/testdb uv run pytest \
+    tests/test_db_backend.py -v -k postgres
 ```
 
 ## Releases

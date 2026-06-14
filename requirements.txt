@@ -7,3 +7,6 @@ itsdangerous>=2.2
 prometheus-client>=0.21
 python-multipart>=0.0.12
 qrcode>=8.0
+# PostgreSQL support (optional — install only if DATABASE_URL is set):
+# psycopg[binary]>=3.1
+# psycopg_pool>=3.1

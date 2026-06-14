@@ -15,6 +15,12 @@ dependencies = [
     "qrcode>=8.0",
 ]
 
+[project.optional-dependencies]
+postgres = [
+    "psycopg[binary]>=3.1",
+    "psycopg_pool>=3.1",
+]
+
 [dependency-groups]
 dev = [
     "pytest>=8.3",
