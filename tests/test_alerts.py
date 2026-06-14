@@ -416,3 +416,159 @@ async def test_recovery_coalesces_for_multiple_sims(memdb, monkeypatch):
         state = models.get_alert_state(sim["id"])
         assert state["outage_notified"] == 0
         assert state["fail_count"] == 0
+
+
+# ---------------------------------------------------------------------------
+# Regression tests — issue #13 delivery contract (fire-once state on flush failure)
+# ---------------------------------------------------------------------------
+
+
+class FailingBufferedSender:
+    """Always returns NotifyResult(False) — simulates a 429 / timeout at flush time."""
+
+    def __init__(self):
+        self.calls = 0
+
+    async def __call__(self, title, body, priority="default", tags=None):
+        self.calls += 1
+        return NotifyResult(False, "ntfy HTTP 429")
+
+
+async def _run_buffered_with_sender(eng: AlertEngine, sender, coro):
+    """Run *coro* inside a buffer cycle and flush with the given sender.
+
+    Unlike _run_buffered, the sender is used for the flush (not the engine's
+    default sender), matching the pattern in Poller._tick().
+    """
+    buf = NotifyBuffer()
+    eng.set_buffer(buf)
+    try:
+        await coro()
+    finally:
+        eng.set_buffer(None)
+    await buf.flush(sender)
+
+
+async def test_buffered_outage_flush_failure_leaves_state_unset(memdb, monkeypatch):
+    """Coalesced outage flush fails → outage_notified stays 0 so alert retries."""
+    failing_sender = FailingBufferedSender()
+    eng = AlertEngine(failing_sender)  # engine sender not used for flush in buffered
+    sim_a = _add_named_sim("outA")
+    sim_b = _add_named_sim("outB")
+    appconfig.set("outage_window", 0)  # fire immediately
+
+    t0 = datetime(2026, 6, 11, 12, 0, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr(alerts, "_now", lambda: t0)
+
+    async def _run():
+        await eng.on_outage(sim_a, "network error")
+        await eng.on_outage(sim_b, "network error")
+
+    await _run_buffered_with_sender(eng, failing_sender, _run)
+
+    # The flush was attempted (one coalesced push for two SIMs).
+    assert failing_sender.calls == 1
+
+    # Fire-once state must be UNSET — both SIMs must retry on the next poll.
+    for sim in (sim_a, sim_b):
+        state = models.get_alert_state(sim["id"])
+        assert state["outage_notified"] == 0, \
+            f"outage_notified should be 0 after failed flush for {sim['name']}"
+
+
+async def test_buffered_outage_flush_success_commits_state(memdb, monkeypatch):
+    """Coalesced outage flush succeeds → outage_notified is set for each SIM."""
+    ok_sender = FakeSender()
+    eng = AlertEngine(ok_sender)
+    sim_a = _add_named_sim("okA")
+    sim_b = _add_named_sim("okB")
+    appconfig.set("outage_window", 0)
+
+    t0 = datetime(2026, 6, 11, 12, 0, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr(alerts, "_now", lambda: t0)
+
+    async def _run():
+        await eng.on_outage(sim_a, "network error")
+        await eng.on_outage(sim_b, "network error")
+
+    await _run_buffered_with_sender(eng, ok_sender, _run)
+
+    assert ok_sender.calls  # at least one push sent
+    for sim in (sim_a, sim_b):
+        state = models.get_alert_state(sim["id"])
+        assert state["outage_notified"] == 1, \
+            f"outage_notified should be 1 after successful flush for {sim['name']}"
+
+
+async def test_buffered_low_balance_flush_failure_leaves_tiers_unset(memdb):
+    """Coalesced low_balance flush fails → fired_tiers stays empty so alert retries."""
+    failing_sender = FailingBufferedSender()
+    eng = AlertEngine(failing_sender)
+    sim_a = _add_named_sim("lbA")
+    sim_b = _add_named_sim("lbB")
+
+    async def _run():
+        await eng.evaluate_reading(sim_a, _info(0.88))  # crosses $1.00 tier
+        await eng.evaluate_reading(sim_b, _info(0.42))  # crosses $1.00 and $0.50 tier
+
+    await _run_buffered_with_sender(eng, failing_sender, _run)
+
+    # Flush was attempted.
+    assert failing_sender.calls == 1
+
+    # Newly-crossed tiers must NOT be persisted — alerts must retry.
+    for sim in (sim_a, sim_b):
+        tiers = models.get_fired_tiers(sim["id"])
+        assert tiers == [], \
+            f"fired_tiers should be empty after failed flush for {sim['name']}, got {tiers}"
+
+
+async def test_buffered_low_balance_flush_success_commits_tiers(memdb):
+    """Coalesced low_balance flush succeeds → fired_tiers updated for each SIM."""
+    ok_sender = FakeSender()
+    eng = AlertEngine(ok_sender)
+    sim_a = _add_named_sim("lbOkA")
+    sim_b = _add_named_sim("lbOkB")
+
+    async def _run():
+        await eng.evaluate_reading(sim_a, _info(0.88))
+        await eng.evaluate_reading(sim_b, _info(0.42))
+
+    await _run_buffered_with_sender(eng, ok_sender, _run)
+
+    for sim in (sim_a, sim_b):
+        tiers = models.get_fired_tiers(sim["id"])
+        assert len(tiers) > 0, \
+            f"fired_tiers should be non-empty after successful flush for {sim['name']}"
+
+
+async def test_single_alert_buffered_flush_failure_retries(memdb, monkeypatch):
+    """Single-SIM buffered path: flush fails → fire-once state unset → retries next poll."""
+    failing_sender = FailingBufferedSender()
+    eng = AlertEngine(failing_sender)
+    sim = _add_named_sim("retryMe")
+    appconfig.set("outage_window", 0)
+
+    t0 = datetime(2026, 6, 11, 12, 0, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr(alerts, "_now", lambda: t0)
+
+    # First buffered cycle: flush fails.
+    async def _run():
+        await eng.on_outage(sim, "connection refused")
+
+    await _run_buffered_with_sender(eng, failing_sender, _run)
+    assert failing_sender.calls == 1
+    state = models.get_alert_state(sim["id"])
+    assert state["outage_notified"] == 0, "state must be unset after single-alert flush failure"
+
+    # Second buffered cycle: flush succeeds (swap in a working sender).
+    ok_sender = FakeSender()
+    # Re-fetch sim so state is fresh; the second on_outage increments fail_count but
+    # outage_notified is still 0, so the alert re-fires.
+    fresh_sim = models.get_sim(sim["id"])
+    async def _run2():
+        await eng.on_outage(fresh_sim, "connection refused")
+
+    await _run_buffered_with_sender(eng, ok_sender, _run2)
+    state = models.get_alert_state(sim["id"])
+    assert state["outage_notified"] == 1, "state must be set after successful retry flush"

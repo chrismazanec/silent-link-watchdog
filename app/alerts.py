@@ -26,15 +26,28 @@ The buffer accumulates pending entries per kind and collapses them:
 * **multiple entries** → one combined push per kind; wording and priority rules
   are described in ``NotifyBuffer.flush``.
 
-Per-SIM ``alert_state`` updates and ``log_event`` writes are NOT deferred — they
-still happen synchronously inside ``_fire``, so state bookkeeping is unaffected.
-Only the outbound push (``sender()``) is coalesced.
+Delivery contract (fire-once state)
+------------------------------------
+Per-SIM fire-once flags (``outage_notified``, fired tiers, etc.) must NOT be
+committed until the corresponding push is confirmed delivered.  In the unbuffered
+path ``_fire`` already enforces this: it sends first and returns the delivery
+bool so callers guard their ``update_alert_state`` calls behind ``if sent:``.
+
+In the buffered path the actual send is deferred to ``NotifyBuffer.flush``.
+Callers therefore pass an ``on_delivered`` async callable to ``_fire``; the
+buffer stores it alongside the pending alert and invokes it only after the
+coalesced push for that kind succeeds.  If the flush fails the callback is
+skipped, so the affected SIMs' state remains un-committed and the alert retries
+on the next poll cycle — matching the unbuffered behaviour.
+
+``log_event`` writes (the event-log row) are still written immediately inside
+``_fire`` so per-SIM audit rows are always present regardless of delivery.
 """
 
 from __future__ import annotations
 
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Awaitable, Callable, Optional
 
@@ -98,6 +111,9 @@ class _PendingAlert:
     tier: float | None = None
     # For low_balance: the current balance (used in combined message detail).
     balance: float | None = None
+    # Called (no args) after the coalesced push for this kind succeeds.
+    # Left None when no per-SIM state needs to be committed on delivery.
+    on_delivered: Callable[[], Awaitable[None]] | None = field(default=None, repr=False)
 
 
 class NotifyBuffer:
@@ -123,19 +139,29 @@ class NotifyBuffer:
         self._pending.setdefault(alert.kind, []).append(alert)
 
     async def flush(self, sender: Sender) -> None:
-        """Emit one push per kind; coalesce multiple same-kind alerts."""
+        """Emit one push per kind; coalesce multiple same-kind alerts.
+
+        For each kind, the coalesced push is attempted once.  Per-SIM
+        ``on_delivered`` callbacks are invoked only when the push succeeds; on
+        failure they are skipped so the affected SIMs' fire-once state remains
+        uncommitted and the alert retries on the next poll cycle.
+        """
         for kind, alerts in self._pending.items():
             if not alerts:
                 continue
             if len(alerts) == 1:
                 # Single-alert path: message is byte-identical to the direct path.
                 a = alerts[0]
-                await sender(a.title, a.body, priority=a.priority, tags=a.tags)
+                result = await sender(a.title, a.body, priority=a.priority, tags=a.tags)
             else:
-                await self._flush_many(sender, kind, alerts)
+                result = await self._flush_many(sender, kind, alerts)
+            if result.sent:
+                for a in alerts:
+                    if a.on_delivered is not None:
+                        await a.on_delivered()
         self._pending.clear()
 
-    async def _flush_many(self, sender: Sender, kind: str, alerts: list[_PendingAlert]) -> None:
+    async def _flush_many(self, sender: Sender, kind: str, alerts: list[_PendingAlert]) -> "notify.NotifyResult":
         """Build and send a combined notification for N > 1 same-kind alerts."""
         n = len(alerts)
         # Priority = most severe member.
@@ -180,7 +206,7 @@ class NotifyBuffer:
             body = "\n".join(a.body for a in alerts)
             tags = alerts[0].tags
 
-        await sender(title, body, priority=priority, tags=tags)
+        return await sender(title, body, priority=priority, tags=tags)
 
 
 class AlertEngine:
@@ -196,14 +222,18 @@ class AlertEngine:
                     tags: list[str] | None = None, *,
                     _sim_name: str = "",
                     _tier: float | None = None,
-                    _balance: float | None = None) -> bool:
+                    _balance: float | None = None,
+                    _on_delivered: Callable[[], Awaitable[None]] | None = None) -> bool:
         """Record the alert and either push immediately or buffer for coalescing.
 
         When a buffer is active (buffered path):
           - the event log row is written immediately (per-SIM, per the requirement)
           - the outbound push is deferred to ``NotifyBuffer.flush()``
-          - returns True so callers mark fire-once flags (delivery is assumed to
-            succeed; flush failures are not propagated back to per-SIM state)
+          - ``_on_delivered`` (if provided) is stored in the pending alert and
+            called by the buffer only after the coalesced push succeeds; on flush
+            failure it is skipped so the caller's fire-once state stays uncommitted
+          - returns False so the caller's ``if sent:`` guard does NOT commit state
+            immediately (the deferred callback handles it instead)
 
         When no buffer is active (unbuffered path, original behaviour):
           - send, then log with success/failure annotation, update metrics
@@ -224,8 +254,11 @@ class AlertEngine:
                 sim_name=_sim_name,
                 tier=_tier,
                 balance=_balance,
+                on_delivered=_on_delivered,
             ))
-            return True
+            # Return False so callers' ``if sent:`` guards skip the immediate
+            # state commit; the on_delivered callback handles it after flush.
+            return False
 
         # Unbuffered path: send first, then log with delivery status (original behaviour).
         result = await self._send(title, body, priority=priority, tags=tags or [])
@@ -264,17 +297,33 @@ class AlertEngine:
         if newly:
             worst = min(newly)  # most severe newly-crossed tier
             priority = appconfig.low_tier_priority(worst)
+
+            # Capture the newly-crossed tiers in a closure so the callback can
+            # commit them after confirmed delivery (buffered path).  In the
+            # unbuffered path ``sent`` is the actual delivery bool and we apply
+            # the update inline as before.
+            newly_set = set(newly)
+
+            async def _commit_low_balance() -> None:
+                current = set(models.get_fired_tiers(sim_id))
+                models.set_fired_tiers(sim_id, sorted(current | newly_set))
+
             sent = await self._fire(
                 sim_id, "low_balance",
                 f"{name}: balance below {fmt(worst)}",
                 f"Balance is {fmt(balance)} (crossed {fmt(worst)}).",
                 priority, tags=["warning"],
                 _sim_name=name, _tier=worst, _balance=balance,
+                _on_delivered=_commit_low_balance,
             )
-            # Only mark tiers fired if delivered; otherwise retry next poll.
+            # Only mark tiers fired if delivered (unbuffered path); otherwise
+            # retry next poll.  In the buffered path sent=False always, so this
+            # branch is never taken — the callback handles it instead.
             if sent:
-                fired |= set(newly)
-        # Persist re-arming (and any newly-fired tiers) regardless.
+                fired |= newly_set
+        # Persist re-arming (and any newly-fired tiers from the unbuffered path)
+        # regardless.  In the buffered path this only writes the re-armed state;
+        # newly-crossed tiers are written by _commit_low_balance after flush.
         models.set_fired_tiers(sim_id, sorted(fired))
 
     async def _check_spike(self, sim_id: int, name: str, balance: float) -> None:
@@ -299,6 +348,11 @@ class AlertEngine:
 
         minutes = max(1, window // 60)
         rate = drop / minutes
+        spike_ts = now.isoformat()
+
+        async def _commit_spike() -> None:
+            models.update_alert_state(sim_id, last_spike_at=spike_ts)
+
         sent = await self._fire(
             sim_id, "spike",
             f"{name}: usage spike",
@@ -306,10 +360,12 @@ class AlertEngine:
             f"(~{fmt(rate)}/min). Now {fmt(balance)}.",
             appconfig.PRIORITY["spike"], tags=["zap"],
             _sim_name=name,
+            _on_delivered=_commit_spike,
         )
         # Start the cooldown only on successful delivery, so a failed send retries.
+        # In the buffered path sent=False always; the callback handles it instead.
         if sent:
-            models.update_alert_state(sim_id, last_spike_at=now.isoformat())
+            models.update_alert_state(sim_id, last_spike_at=spike_ts)
 
     # --- failure handling (called when a poll raises) ----------------------
 
@@ -317,11 +373,15 @@ class AlertEngine:
         sim_id = sim["id"]
         state = models.get_alert_state(sim_id)
         if not state["auth_notified"]:
+            async def _commit_auth() -> None:
+                models.update_alert_state(sim_id, auth_notified=1)
+
             sent = await self._fire(
                 sim_id, "failure",
                 f"{sim['name']}: authentication failed",
                 "The silent.link token was rejected. Check the token in settings.",
                 appconfig.PRIORITY["auth_failure"], tags=["no_entry"],
+                _on_delivered=_commit_auth,
             )
             if sent:
                 models.update_alert_state(sim_id, auth_notified=1)
@@ -345,12 +405,17 @@ class AlertEngine:
         window = int(appconfig.get("outage_window"))
         if not state["outage_notified"] and (now - fail_since).total_seconds() >= window:
             mins = int((now - fail_since).total_seconds() // 60)
+
+            async def _commit_outage() -> None:
+                models.update_alert_state(sim_id, outage_notified=1)
+
             sent = await self._fire(
                 sim_id, "outage",
                 f"{sim['name']}: polling failing",
                 f"Cannot reach silent.link for ~{mins} min ({detail}).",
                 appconfig.PRIORITY["outage"], tags=["warning"],
                 _sim_name=sim["name"],
+                _on_delivered=_commit_outage,
             )
             if sent:
                 models.update_alert_state(sim_id, outage_notified=1)
@@ -365,20 +430,44 @@ class AlertEngine:
 
         sent = True
         if was_outage:
+            async def _commit_recovery() -> None:
+                models.update_alert_state(
+                    sim_id, fail_since=None, fail_count=0,
+                    auth_notified=0, outage_notified=0,
+                )
+
             sent = await self._fire(
                 sim_id, "recovery",
                 f"{sim['name']}: polling recovered",
                 "Balance polling is working again.",
                 appconfig.PRIORITY["recovery"], tags=["white_check_mark"],
                 _sim_name=sim["name"],
+                _on_delivered=_commit_recovery,
             )
 
         # Reset failure tracking. Clear the outage-notified flag only if the
         # recovery message was delivered, so an undelivered recovery retries.
-        updates = {"fail_since": None, "fail_count": 0, "auth_notified": 0}
-        if sent:
-            updates["outage_notified"] = 0
-        models.update_alert_state(sim_id, **updates)
+        # In the buffered path sent=False always; the callback handles the full
+        # reset.  In the unbuffered path (or when there was no outage to announce)
+        # we apply the update inline as before.
+        if not was_outage:
+            # No outage was announced, so no recovery push needed; just clear
+            # the failure counters unconditionally (same as before).
+            models.update_alert_state(
+                sim_id, fail_since=None, fail_count=0, auth_notified=0,
+            )
+        elif sent:
+            # Unbuffered path delivered successfully: clear everything.
+            models.update_alert_state(
+                sim_id, fail_since=None, fail_count=0,
+                auth_notified=0, outage_notified=0,
+            )
+        else:
+            # Unbuffered delivery failed OR buffered (sent=False): clear failure
+            # counters but leave outage_notified so the recovery retries.
+            models.update_alert_state(
+                sim_id, fail_since=None, fail_count=0, auth_notified=0,
+            )
 
     # --- expiry + daily summary --------------------------------------------
 
@@ -395,15 +484,22 @@ class AlertEngine:
         if state["paidby_notified"] == sim["paidby"]:
             return  # already warned for this paid-by date
         when = paidby.date().isoformat()
+        sim_id = sim["id"]
+        paidby_val = sim["paidby"]
+
+        async def _commit_expiry() -> None:
+            models.update_alert_state(sim_id, paidby_notified=paidby_val)
+
         sent = await self._fire(
-            sim["id"], "expiry",
+            sim_id, "expiry",
             f"{sim['name']}: service expiring",
             f"Service paid through {when} (~{int(days_left)} days). Top up to keep the number.",
             appconfig.PRIORITY["expiry"], tags=["calendar"],
             _sim_name=sim["name"],
+            _on_delivered=_commit_expiry,
         )
         if sent:
-            models.update_alert_state(sim["id"], paidby_notified=sim["paidby"])
+            models.update_alert_state(sim_id, paidby_notified=paidby_val)
 
     async def maybe_daily_summary(self) -> None:
         hour = appconfig.get("daily_summary_hour")
@@ -436,11 +532,18 @@ class AlertEngine:
                 burn = f", spent {fmt(spent)}/24h"
             lines.append(f"{sim['name']}: {fmt(bal)}{burn}")
 
+        anchor_id = anchor["id"]
+
+        async def _commit_summary() -> None:
+            models.update_alert_state(anchor_id, last_summary=today)
+
         sent = await self._fire(
             None, "summary", "Daily balance summary", "\n".join(lines),
             appconfig.PRIORITY["summary"], tags=["bar_chart"],
+            _on_delivered=_commit_summary,
         )
         # Mark today done only if delivered; otherwise retry on a later poll
-        # within the summary hour.
+        # within the summary hour.  In the buffered path sent=False always;
+        # the callback handles it instead.
         if sent:
-            models.update_alert_state(anchor["id"], last_summary=today)
+            models.update_alert_state(anchor_id, last_summary=today)
