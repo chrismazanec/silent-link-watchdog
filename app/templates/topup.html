@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block title %}Top up {{ sim['name'] }} — silent.link watchdog{% endblock %}
+{% block content %}
+
+<div class="status-strip">
+  <span class="status-strip-item">
+    <span class="status-strip-label">SIM</span>
+    <span class="status-strip-value">{{ sim['name'] }}</span>
+  </span>
+  {% if sim['plan_name'] %}
+  <span class="status-strip-sep">·</span>
+  <span class="status-strip-item">
+    <span class="status-strip-label">Plan</span>
+    <span class="status-strip-value">{{ sim['plan_name'] }}</span>
+  </span>
+  {% endif %}
+  <span class="status-strip-spacer"></span>
+  <a class="btn-strip" href="/sims">← SIMs</a>
+</div>
+
+<h1 style="margin-top:1rem">Top up</h1>
+
+<div class="card">
+  <form method="post" action="/sims/{{ sim['id'] }}/topup">
+    <label for="topup-amount-page">Amount (USD)</label>
+    <input type="text" id="topup-amount-page" name="amount"
+           inputmode="decimal" placeholder="e.g. 5" required autofocus>
+    <p class="muted field-hint">
+      You'll pay in Bitcoin, Lightning, or Monero on silent.link's checkout page.
+      {% if fee %}A network fee of approximately ${{ fee }} is added to on-chain Bitcoin invoices.{% endif %}
+      The top-up is keyed on this SIM's IMSI — the token is never sent.
+    </p>
+    <button type="submit" class="btn-primary" style="margin-top:.6rem">Create invoice</button>
+  </form>
+</div>
+
+{% if topups %}
+<h2 style="margin-top:1.8rem">Recent top-ups</h2>
+<div class="card" style="padding:0">
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>When (UTC)</th>
+          <th>Amount</th>
+          <th>Status</th>
+          <th style="width:3rem"></th>
+        </tr>
+      </thead>
+      <tbody>
+      {% for t in topups %}
+        <tr>
+          <td class="muted nowrap">{{ t['created_at'] }}</td>
+          <td><strong>${{ '%.2f'|format(t['amount_usd']) }}</strong></td>
+          <td>
+            {% set s = t['status'] %}
+            {% if s in ('Settled', 'Complete', 'Confirmed') %}
+              <span class="pill on">{{ status_label.get(s, s) }}</span>
+            {% elif s in ('Expired', 'Invalid') %}
+              <span class="pill pri-max">{{ status_label.get(s, s) }}</span>
+            {% else %}
+              <span class="pill">{{ status_label.get(s, s) }}</span>
+            {% endif %}
+          </td>
+          <td><a href="/topups/{{ t['id'] }}">view</a></td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+{% endblock %}

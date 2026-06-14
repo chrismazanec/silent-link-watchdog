@@ -36,6 +36,12 @@ notifications_total = Counter(
     ["backend", "outcome"],  # backend: ntfy | webhook; outcome: sent | failed
     registry=REGISTRY,
 )
+topups_total = Counter(
+    "silentlink_topups_total",
+    "Top-up invoices, by outcome",
+    ["outcome"],  # created | settled | failed
+    registry=REGISTRY,
+)
 last_poll_ts = Gauge(
     "silentlink_last_successful_poll_timestamp",
     "Unix time of last successful poll per SIM",

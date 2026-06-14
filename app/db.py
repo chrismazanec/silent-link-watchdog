@@ -78,6 +78,22 @@ CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL            -- JSON-encoded
 );
+
+-- Top-up invoices created via the in-app top-up flow. Tracks the BTCPay invoice
+-- id + checkout link so we can poll its status; no token or funds are stored.
+CREATE TABLE IF NOT EXISTS topups (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    sim_id        INTEGER NOT NULL REFERENCES sims(id) ON DELETE CASCADE,
+    invoice_id    TEXT NOT NULL UNIQUE,
+    amount_usd    REAL NOT NULL,
+    currency      TEXT NOT NULL DEFAULT 'USD',
+    status        TEXT NOT NULL DEFAULT 'New',  -- BTCPay: New|Processing|Settled|Expired|Invalid
+    checkout_link TEXT NOT NULL,                -- processor.silent.link/i/<id> (no token)
+    created_at    TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at    TEXT NOT NULL DEFAULT (datetime('now')),
+    settled_at    TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_topups_sim_time ON topups(sim_id, created_at);
 """
 
 

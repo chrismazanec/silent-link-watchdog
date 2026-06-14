@@ -89,6 +89,20 @@ backends fail.
 
   with an optional `Authorization: Bearer <token>` header (generic format only).
 
+## Top-ups
+
+You can create a silent.link top-up from inside the app: open a SIM and click
+**Top up**, enter an amount in USD, and you get a Bitcoin / Lightning / Monero
+invoice to pay on silent.link's checkout page. The app tracks the invoice and
+refreshes the balance once payment settles.
+
+Top-ups are keyed on the SIM's **IMSI**, not its token — no credential is sent,
+and the checkout link contains no token. The app never handles funds itself; it
+only creates the invoice and polls its status (the same `/api/v1/topup` flow the
+public [silent.link/topup](https://silent.link/topup) page uses). Like polling,
+top-up requests honour `SILENTLINK_BASE_URL` / `SILENTLINK_PROXY`, so they can be
+routed over Tor too.
+
 ## Tor / .onion routing
 
 Polling traffic can be routed through a SOCKS proxy. silent.link publicly

@@ -1,15 +1,28 @@
 {% extends "base.html" %}
 {% block content %}
-<div class="row">
-  <h1>Dashboard</h1>
-  <span class="spacer" style="flex:1"></span>
-  <span class="muted" id="next-update"
-        {% if next_poll_in is not none %}data-secs="{{ next_poll_in }}"{% endif %}
-        title="polling cadence: every {{ cadence }}">
-    {% if next_poll_in is not none %}next update soon{% else %}idle{% endif %}
+
+{# ── Global status strip ── #}
+<div class="status-strip">
+  <span class="status-strip-item">
+    <span class="status-strip-label">Last poll</span>
+    <span class="status-strip-value">{{ last_poll_at or '—' }}</span>
   </span>
-  <form class="inline" method="post" action="/poll-now"><button>Poll now</button></form>
-  <form class="inline" method="post" action="/test-notify"><button>Test ntfy</button></form>
+  <span class="status-strip-sep">·</span>
+  <span class="status-strip-item">
+    <span class="status-strip-label">Next update</span>
+    <span class="status-strip-value" id="next-update"
+          {% if next_poll_in is not none %}data-secs="{{ next_poll_in }}"{% endif %}
+          title="polling cadence: every {{ cadence }}">
+      {% if next_poll_in is not none %}soon{% else %}idle{% endif %}
+    </span>
+  </span>
+  <span class="status-strip-spacer"></span>
+  <form class="inline" method="post" action="/poll-now">
+    <button class="btn-strip">Poll now</button>
+  </form>
+  <form class="inline" method="post" action="/test-notify">
+    <button class="btn-strip">Test notify</button>
+  </form>
 </div>
 
 <script>
@@ -20,7 +33,7 @@
   function fmt(s) {
     if (s <= 0) return 'updating…';
     var m = Math.floor(s / 60), r = s % 60;
-    return 'next update in ' + (m > 0 ? (m + 'm ' + (r < 10 ? '0' : '') + r + 's') : (s + 's'));
+    return m > 0 ? (m + 'm ' + (r < 10 ? '0' : '') + r + 's') : (s + 's');
   }
   function tick() {
     el.textContent = fmt(secs);
@@ -32,6 +45,18 @@
 })();
 </script>
 
+{# ── First-run / no-channel banner ── #}
+{% if no_channel %}
+<div class="banner-warn" role="alert">
+  <span class="banner-icon" aria-hidden="true">!</span>
+  <span><strong>No alert channel configured</strong> — this watchdog is silent.
+  You won't be notified of low balances or spikes until you
+  <a href="/settings">configure ntfy or a webhook</a>.</span>
+</div>
+{% endif %}
+
+<h1>Dashboard</h1>
+
 {% if not sims %}
   <div class="card">
     No SIMs yet. <a href="/sims">Add one</a> to start monitoring.
@@ -39,47 +64,98 @@
 {% endif %}
 
 {% for s in sims %}
-  <div class="card">
-    <div class="row">
-      <strong>{{ s.row['name'] }}</strong>
-      {% if s.row['enabled'] %}<span class="pill on">enabled</span>
-      {% else %}<span class="pill off">disabled</span>{% endif %}
-      {% if s.row['plan_name'] %}<span class="muted">{{ s.row['plan_name'] }}</span>{% endif %}
-      <span class="spacer" style="flex:1"></span>
-      {% if s.state['auth_notified'] %}<span class="pill pri-max">auth error</span>
-      {% elif s.state['outage_notified'] %}<span class="pill pri-high">outage</span>{% endif %}
+<div class="sim-panel">
+  {# ── SIM header ── #}
+  <div class="sim-panel-hdr">
+    <div class="sim-panel-name">
+      {{ s.row['name'] }}
+      {% if not s.row['enabled'] %}<span class="pill off">disabled</span>{% endif %}
     </div>
-    {% if s.balance is not none %}
-      <div class="balance">${{ '%.2f'|format(s.balance) }}</div>
-      {{ s.spark|safe }}
-      <div class="muted">
-        last carrier update: {{ s.latest['last_update'] or '—' }}
-        {% if s.latest['last_mcc'] %} · last network MCC {{ s.latest['last_mcc'] }}{% endif %}
-      </div>
-    {% else %}
-      <div class="muted">no balance data yet</div>
-    {% endif %}
-    {% if s.row['paidby'] %}<div class="muted">paid through {{ s.row['paidby'][:10] }}</div>{% endif %}
+    <div class="sim-panel-meta">
+      {% if s.row['plan_name'] %}<span class="muted">{{ s.row['plan_name'] }}</span>{% endif %}
+      {% if s.state['auth_notified'] %}<span class="status-badge status-badge-critical" title="Authentication error — token may be invalid">
+        <span aria-hidden="true">!</span> auth error</span>
+      {% elif s.state['outage_notified'] %}<span class="status-badge status-badge-warn" title="Silent.link API is unreachable">
+        <span aria-hidden="true">~</span> outage</span>
+      {% endif %}
+    </div>
   </div>
+
+  {# ── Hero section: balance + health ── #}
+  <div class="sim-hero">
+    <div class="sim-hero-left">
+      {% if s.balance is not none %}
+        <div class="balance">${{ '%.2f'|format(s.balance) }}</div>
+        <div class="health-badge health-badge-{{ s.health.level }}" aria-label="Status: {{ s.health.label }}">
+          <span class="health-icon" aria-hidden="true">{{ s.health.icon }}</span>
+          {{ s.health.label }}
+        </div>
+      {% else %}
+        <div class="balance balance-empty">—</div>
+        <div class="health-badge health-badge-unknown">? No data</div>
+      {% endif %}
+    </div>
+    <div class="sim-hero-right">
+      {% if s.balance is not none %}
+        {{ s.spark|safe }}
+      {% endif %}
+    </div>
+  </div>
+
+  {# ── Burn-rate / time-to-empty ── #}
+  {% if s.balance is not none %}
+  <div class="sim-burnrate">
+    {% if s.burn_rate.confident %}
+      <span class="burnrate-label">Est. time to empty:</span>
+      <span class="burnrate-value">{{ s.burn_rate.label }}</span>
+      {% if s.burn_rate.rate_per_day %}
+        <span class="muted">(~${{ '%.2f'|format(s.burn_rate.rate_per_day) }}/day)</span>
+      {% endif %}
+    {% else %}
+      <span class="muted">{{ s.burn_rate.label }}</span>
+    {% endif %}
+  </div>
+  {% endif %}
+
+  {# ── Metadata row ── #}
+  <div class="sim-meta-row">
+    {% if s.latest %}
+      <span class="muted">Carrier update: {{ s.latest['last_update'] or '—' }}</span>
+      {% if s.latest['last_mcc'] %}<span class="muted">· MCC {{ s.latest['last_mcc'] }}</span>{% endif %}
+    {% endif %}
+    {% if s.row['paidby'] %}<span class="muted">· Paid through {{ s.row['paidby'][:10] }}</span>{% endif %}
+  </div>
+
+  {# ── Actions ── #}
+  <div class="sim-actions">
+    <button class="btn" onclick="openTopup({{ s.row['id'] }}, '{{ s.row['name']|e }}')">Top up</button>
+  </div>
+</div>
 {% endfor %}
 
 {% if events %}
-<h2>Recent alerts</h2>
+<h2 style="margin-top:2rem">Recent alerts</h2>
 <div class="card">
-  <table>
-    <thead><tr><th>When (UTC)</th><th>SIM</th><th>Alert</th><th></th></tr></thead>
-    <tbody>
-    {% for e in events %}
-      <tr>
-        <td class="muted">{{ e['created_at'] }}</td>
-        <td>{{ e['sim_name'] or '—' }}</td>
-        <td>{{ e['title'] }}
-          <div class="muted">{{ e['body'] }}</div></td>
-        <td><span class="pill {% if e['priority']=='max' %}pri-max{% elif e['priority']=='high' %}pri-high{% endif %}">{{ e['priority'] }}</span></td>
-      </tr>
-    {% endfor %}
-    </tbody>
-  </table>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>When</th><th>SIM</th><th>Alert</th></tr></thead>
+      <tbody>
+      {% for e in events %}
+        <tr>
+          <td class="muted nowrap" title="{{ e['created_at'] }}">{{ e['rel_time'] }}</td>
+          <td class="nowrap">{{ e['sim_name'] or '—' }}</td>
+          <td>
+            <span class="alert-sev {% if e['priority']=='max' %}alert-sev-critical{% elif e['priority']=='high' %}alert-sev-high{% else %}alert-sev-default{% endif %}" aria-label="Priority: {{ e['priority'] }}">
+              {% if e['priority'] == 'max' %}&#x26A0;{% elif e['priority'] == 'high' %}&#x2193;{% else %}&#x2022;{% endif %}
+            </span>
+            <strong>{{ e['title'] }}</strong>
+            <div class="muted" style="margin-top:.15rem">{{ e['body'] }}</div>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
 </div>
 {% endif %}
 {% endblock %}

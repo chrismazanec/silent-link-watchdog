@@ -1,41 +1,62 @@
 {% extends "base.html" %}
+{% block title %}SIMs — silent.link watchdog{% endblock %}
 {% block content %}
 <h1>SIMs</h1>
 
+{# ── Add a SIM ── #}
 <div class="card">
-  <h2>Add a SIM</h2>
+  <h2 style="margin-top:0">Add a SIM</h2>
   <form method="post" action="/sims">
-    <label>Name</label>
-    <input type="text" name="name" placeholder="e.g. travel eSIM" required>
-    <label>silent.link token</label>
-    <input type="text" name="token" placeholder="token from the order URL" required>
-    <p class="muted">The token is the only credential for this SIM and is stored as a
-      secret. It is never shown again, logged, or included in notifications.</p>
-    <button type="submit">Add SIM</button>
+    <label for="sim-name">Name</label>
+    <input type="text" id="sim-name" name="name" placeholder="e.g. travel eSIM" required autofocus>
+    <label for="sim-token">silent.link token</label>
+    <input type="text" id="sim-token" name="token" placeholder="token from the order URL" required>
+    <p class="muted field-hint">The token is stored as a secret and is never shown again,
+      logged, or included in notifications. It is used only to resolve the SIM's IMSI
+      and poll its balance.</p>
+    <button type="submit" class="btn-primary" style="margin-top:.6rem">Add SIM</button>
   </form>
 </div>
 
+{# ── SIM list ── #}
+{% if not sims %}
+<p class="muted" style="margin:1.2rem 0">No SIMs added yet.</p>
+{% endif %}
+
 {% for sim in sims %}
-  <div class="card">
-    <div class="row">
-      <strong>{{ sim['name'] }}</strong>
-      {% if sim['enabled'] %}<span class="pill on">enabled</span>
-      {% else %}<span class="pill off">disabled</span>{% endif %}
-      <span class="spacer" style="flex:1"></span>
+<div class="sim-panel">
+  {# Header row: name + status pill #}
+  <div class="sim-panel-hdr">
+    <div class="sim-panel-name">
+      {{ sim['name'] }}
+      {% if sim['enabled'] %}
+        <span class="pill on">enabled</span>
+      {% else %}
+        <span class="pill off">disabled</span>
+      {% endif %}
+    </div>
+    <div class="sim-actions">
+      <button class="btn" onclick="openTopup({{ sim['id'] }}, '{{ sim['name']|e }}')">Top up</button>
       <form class="inline" method="post" action="/sims/{{ sim['id'] }}/toggle">
         <button>{{ 'Disable' if sim['enabled'] else 'Enable' }}</button>
       </form>
       <form class="inline" method="post" action="/sims/{{ sim['id'] }}/delete"
-            onsubmit="return confirm('Delete {{ sim['name'] }}? Balance history is removed too.');">
+            onsubmit="return confirm('Delete “{{ sim['name']|e }}”? All balance history is also removed.');">
         <button class="btn-danger">Delete</button>
       </form>
     </div>
-    <div class="grid2 muted" style="margin-top:.5rem">
-      <div>Plan: {{ sim['plan_name'] or '—' }}</div>
-      <div>Number: {{ sim['msisdn'] or '—' }}</div>
-      <div>IMSI: {{ sim['imsi'] or '— (resolved on first poll)' }}</div>
-      <div>Paid through: {{ sim['paidby'][:10] if sim['paidby'] else '—' }}</div>
-    </div>
   </div>
+
+  {# Metadata grid #}
+  <div class="sim-meta-row">
+    <span>Plan: <strong>{{ sim['plan_name'] or '—' }}</strong></span>
+    <span>·</span>
+    <span>Number: <strong>{{ sim['msisdn'] or '—' }}</strong></span>
+    <span>·</span>
+    <span>IMSI: <strong>{{ sim['imsi'] or '— (resolved on first poll)' }}</strong></span>
+    <span>·</span>
+    <span>Paid through: <strong>{{ sim['paidby'][:10] if sim['paidby'] else '—' }}</strong></span>
+  </div>
+</div>
 {% endfor %}
 {% endblock %}

@@ -6,3 +6,4 @@ httpx[socks]>=0.27
 itsdangerous>=2.2
 prometheus-client>=0.21
 python-multipart>=0.0.12
+qrcode>=8.0

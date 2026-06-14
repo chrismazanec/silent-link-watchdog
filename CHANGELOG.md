@@ -10,6 +10,10 @@ v2 — OSS hardening: from a personal OIDC-only prototype to something strangers
 can run.
 
 ### Added
+- **In-app top-ups**: create a silent.link top-up invoice (BTC / Lightning /
+  Monero) for a SIM straight from the UI and track it to settlement. Keyed on the
+  SIM's IMSI — no token is sent and the checkout link carries no credential.
+  Adds a `silentlink_topups_total` metric (created/settled/failed).
 - **Tri-mode auth** (`AUTH_MODE=oidc|password|none`): single shared-password
   login (PBKDF2, `python -m app --hash-password`) and an explicit no-auth mode
   for trusted networks, alongside the existing OIDC flow.

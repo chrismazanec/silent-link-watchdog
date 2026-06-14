@@ -29,9 +29,11 @@ path on prod → **listen 24h** (GitHub issues + own usage) before starting new 
    the payload contains no token material
 5. Mock alert ladder: `uv run python -m app --mock` → drain fires the low-balance
    ladder + spike alert
-6. `docker compose -f deploy/compose/docker-compose.yml config` validates and
+6. **Top-up**: a SIM's *Top up* → amount → invoice page renders a checkout link
+   (no token in the page); the status poll reflects the invoice state
+7. `docker compose -f deploy/compose/docker-compose.yml config` validates and
    `helm template deploy/helm/silent-link-watchdog` renders (CI also gates these)
-7. `/healthz` returns 200 and `/metrics` exposes the gauges (in-cluster)
+8. `/healthz` returns 200 and `/metrics` exposes the gauges (in-cluster)
 
 ## Launch checklist (first public release — complete before announcing anywhere)
 

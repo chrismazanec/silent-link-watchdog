@@ -1,37 +1,83 @@
 {% extends "base.html" %}
 {% block content %}
 <h1>Settings</h1>
-<p class="muted">Saved to the database and applied on the next poll — no restart needed.</p>
+<p class="muted">Changes take effect on the next poll — no restart needed.</p>
+
 <form method="post" action="/settings">
+
+  {# ── Essentials ── #}
   <div class="card">
-    {% for f in fields %}
+    <h2 style="margin-top:0">Notifications</h2>
+
+    {% for f in fields if f.group == 'notify' %}
       <label for="{{ f.key }}">{{ f.label }}</label>
-      {% if f.kind in ('int', 'optint') %}
-        <input type="number" step="1" id="{{ f.key }}" name="{{ f.key }}" value="{{ f.value }}">
-      {% elif f.kind == 'float' %}
-        <input type="number" step="any" id="{{ f.key }}" name="{{ f.key }}" value="{{ f.value }}">
-      {% elif f.key == 'ntfy_topic' %}
+      {% if f.key == 'ntfy_topic' %}
         <div class="topic-row">
           <input type="text" id="{{ f.key }}" name="{{ f.key }}" value="{{ f.value }}"
                  placeholder="click Generate for an unguessable topic">
           <button type="button" id="gen-topic" onclick="genTopic()">Generate</button>
         </div>
-        <p class="muted">256 bits of randomness — unguessable. Anyone who knows the
-          exact topic can read your alerts, so keep it secret like a password.
-          Don't forget to Save, then subscribe to it in the ntfy app.</p>
+        <p class="muted field-hint">256-bit random topic — treat it like a password.
+          Subscribe to it in the ntfy app. Never shown again after you navigate away.</p>
       {% else %}
-        <input type="text" id="{{ f.key }}" name="{{ f.key }}" value="{{ f.value }}">
+        <input type="{{ 'text' if f.kind == 'str' else 'number' }}"
+               {% if f.kind == 'int' %}step="1"{% elif f.kind == 'float' %}step="any"{% endif %}
+               id="{{ f.key }}" name="{{ f.key }}" value="{{ f.value }}"
+               placeholder="{{ f.placeholder }}">
+        {% if f.hint %}<p class="muted field-hint">{{ f.hint }}</p>{% endif %}
       {% endif %}
     {% endfor %}
   </div>
-  <button type="submit">Save settings</button>
+
+  <div class="card">
+    <h2 style="margin-top:0">Alert thresholds</h2>
+    {% for f in fields if f.group == 'thresholds' %}
+      <label for="{{ f.key }}">{{ f.label }}</label>
+      <input type="{{ 'text' if f.kind in ('str','floatlist') else 'number' }}"
+             {% if f.kind == 'int' %}step="1"{% elif f.kind == 'float' %}step="any"{% endif %}
+             id="{{ f.key }}" name="{{ f.key }}" value="{{ f.value }}"
+             placeholder="{{ f.placeholder }}">
+      {% if f.hint %}<p class="muted field-hint">{{ f.hint }}</p>{% endif %}
+    {% endfor %}
+  </div>
+
+  {# ── Advanced (collapsed) ── #}
+  <details class="card advanced-card">
+    <summary class="advanced-summary">Advanced settings</summary>
+    <p class="muted" style="margin:.4rem 0 .8rem">
+      These are pre-tuned defaults. Only change them if you know what you're doing.
+    </p>
+
+    <h2>Poll cadence</h2>
+    {% for f in fields if f.group == 'poll' %}
+      <label for="{{ f.key }}">{{ f.label }}</label>
+      <input type="number" step="1" id="{{ f.key }}" name="{{ f.key }}" value="{{ f.value }}">
+      {% if f.hint %}<p class="muted field-hint">{{ f.hint }}</p>{% endif %}
+    {% endfor %}
+
+    <h2>Spike detection</h2>
+    {% for f in fields if f.group == 'spike' %}
+      <label for="{{ f.key }}">{{ f.label }}</label>
+      <input type="{{ 'number' if f.kind in ('int','float') else 'text' }}"
+             {% if f.kind == 'int' %}step="1"{% elif f.kind == 'float' %}step="any"{% endif %}
+             id="{{ f.key }}" name="{{ f.key }}" value="{{ f.value }}">
+      {% if f.hint %}<p class="muted field-hint">{{ f.hint }}</p>{% endif %}
+    {% endfor %}
+
+    <h2>Outage &amp; expiry</h2>
+    {% for f in fields if f.group == 'outage' %}
+      <label for="{{ f.key }}">{{ f.label }}</label>
+      <input type="number" step="1" id="{{ f.key }}" name="{{ f.key }}" value="{{ f.value }}">
+      {% if f.hint %}<p class="muted field-hint">{{ f.hint }}</p>{% endif %}
+    {% endfor %}
+  </details>
+
+  <button type="submit" class="btn-primary" style="margin-top:.4rem">Save settings</button>
 </form>
 
 <script>
-// Generate a 256-bit topic using the browser's CSPRNG (Web Crypto), encoded
-// url-safe so it's a valid ntfy topic name. 2^256 ~= 1.2e77 possibilities.
 function genTopic() {
-  const bytes = new Uint8Array(32);                 // 32 bytes = 256 bits
+  const bytes = new Uint8Array(32);
   crypto.getRandomValues(bytes);
   let b64 = btoa(String.fromCharCode.apply(null, bytes))
     .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
