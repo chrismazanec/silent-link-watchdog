@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}SIMs — silent.link watchdog{% endblock %}
 {% block content %}
-<h1>SIMs</h1>
+<h1 class="sr-only">SIMs</h1>
 
 {# ── Add a SIM ── #}
 <div class="card">
@@ -29,9 +29,7 @@
   <div class="sim-panel-hdr">
     <div class="sim-panel-name">
       {{ sim['name'] }}
-      {% if sim['enabled'] %}
-        <span class="pill on">enabled</span>
-      {% else %}
+      {% if not sim['enabled'] %}
         <span class="pill off">disabled</span>
       {% endif %}
     </div>

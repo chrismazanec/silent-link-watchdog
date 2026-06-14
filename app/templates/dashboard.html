@@ -1,5 +1,7 @@
 {% extends "base.html" %}
+{% block title %}Dashboard — silent.link watchdog{% endblock %}
 {% block content %}
+<h1 class="sr-only">Dashboard</h1>
 
 {# ── Global status strip ── #}
 <div class="status-strip">
@@ -17,11 +19,10 @@
     </span>
   </span>
   <span class="status-strip-spacer"></span>
-  <form class="inline" method="post" action="/poll-now">
-    <button class="btn-strip">Poll now</button>
-  </form>
-  <form class="inline" method="post" action="/test-notify">
-    <button class="btn-strip">Test notify</button>
+  <form class="inline" method="post" action="/poll-now" id="poll-now-form">
+    <button class="btn-strip btn-poll-now" type="submit" aria-label="Poll now">
+      <span class="poll-icon" aria-hidden="true">&#x21bb;</span> Poll now
+    </button>
   </form>
 </div>
 
@@ -43,6 +44,18 @@
   }
   tick();
 })();
+
+// Spin the refresh glyph while a poll is in flight (respects prefers-reduced-motion).
+(function () {
+  var form = document.getElementById('poll-now-form');
+  if (!form) return;
+  var mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+  form.addEventListener('submit', function () {
+    if (mq.matches) return;
+    var icon = form.querySelector('.poll-icon');
+    if (icon) icon.classList.add('poll-icon-spin');
+  });
+})();
 </script>
 
 {# ── First-run / no-channel banner ── #}
@@ -54,8 +67,6 @@
   <a href="/settings">configure ntfy or a webhook</a>.</span>
 </div>
 {% endif %}
-
-<h1>Dashboard</h1>
 
 {% if not sims %}
   <div class="card">

@@ -1,13 +1,21 @@
 {% extends "base.html" %}
+{% block title %}Settings — silent.link watchdog{% endblock %}
 {% block content %}
-<h1>Settings</h1>
+<h1 class="sr-only">Settings</h1>
 <p class="muted">Changes take effect on the next poll — no restart needed.</p>
 
 <form method="post" action="/settings">
 
   {# ── Essentials ── #}
   <div class="card">
-    <h2 style="margin-top:0">Notifications</h2>
+    <div style="display:flex; align-items:baseline; gap:.8rem; flex-wrap:wrap; margin-bottom:.6rem;">
+      <h2 style="margin:0">Notifications</h2>
+      <form class="inline" method="post" action="/test-notify">
+        <button class="btn-strip" type="submit" title="Send a test notification to verify your channel is working">
+          <span aria-hidden="true">&#x2713;</span> Test notify
+        </button>
+      </form>
+    </div>
 
     {% for f in fields if f.group == 'notify' %}
       <label for="{{ f.key }}">{{ f.label }}</label>

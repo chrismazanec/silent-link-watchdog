@@ -157,10 +157,13 @@
     .status-strip-spacer { flex: 1; }
     .btn-strip { font: inherit; font-size: .82rem; padding: .3rem .7rem;
       border-radius: var(--r-sm); border: 1px solid var(--field-border);
-      background: var(--accent-soft); color: inherit; cursor: pointer;
-      transition: background .15s var(--ease); }
-    .btn-strip:hover { background: var(--accent-soft-hover); }
+      background: transparent; color: inherit; cursor: pointer;
+      transition: background .15s var(--ease); display: inline-flex; align-items: center; gap: .3em; }
+    .btn-strip:hover { background: var(--accent-soft); }
     .btn-strip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .poll-icon { display: inline-block; line-height: 1; }
+    @keyframes poll-spin { to { transform: rotate(360deg); } }
+    .poll-icon-spin { animation: poll-spin .7s linear; }
 
     /* ── First-run / no-channel warning banner ── */
     .banner-warn { display: flex; align-items: flex-start; gap: .6rem;
@@ -217,6 +220,10 @@
     .alert-sev-high { color: var(--warning-text); }
     .alert-sev-default { color: var(--muted-text); }
     .nowrap { white-space: nowrap; }
+
+    /* Visually hidden but accessible to screen readers */
+    .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+               overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
 
     /* Settings: field hints */
     .field-hint { margin: .2rem 0 .6rem; font-size: .82rem; line-height: 1.4; }
