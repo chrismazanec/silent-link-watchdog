@@ -16,7 +16,7 @@ import logging
 import time
 
 from . import appconfig, metrics, models
-from .alerts import AlertEngine
+from .alerts import AlertEngine, NotifyBuffer
 from .config import Settings
 from .silentlink import (
     AuthError,
@@ -88,27 +88,39 @@ class Poller:
         self.last_tick_at = time.time()
         sims = models.list_sims(include_disabled=False)
         movement = False
-        for sim in sims:
-            try:
-                moved = await self._poll_sim(client, sim)
-                movement = movement or moved
-            except RateLimited as e:
-                metrics.poll_total.labels(sim_id=str(sim["id"]), outcome="rate_limited").inc()
-                wait = min(float(e.reset_seconds or 60), 900.0)
-                log.warning("rate limited on sim %s; backing off %.0fs", sim["id"], wait)
-                await self._sleep(wait)
-            except AuthError as e:
-                metrics.poll_total.labels(sim_id=str(sim["id"]), outcome="auth_error").inc()
-                log.warning("auth failure sim=%s fp=%s", sim["id"], token_fingerprint(sim["token"]))
-                await self.engine.on_auth_failure(sim, str(e))
-            except SilentLinkError as e:
-                metrics.poll_total.labels(sim_id=str(sim["id"]), outcome="error").inc()
-                log.warning("poll error sim=%s: %s", sim["id"], e)
-                await self.engine.on_outage(sim, str(e))
 
-            await self.engine.check_expiry(sim)
+        # Coalescing buffer: alerts collected across all SIMs in this cycle are
+        # emitted as one push per kind at the end (see alerts.NotifyBuffer).
+        buf = NotifyBuffer()
+        self.engine.set_buffer(buf)
+        try:
+            for sim in sims:
+                try:
+                    moved = await self._poll_sim(client, sim)
+                    movement = movement or moved
+                except RateLimited as e:
+                    metrics.poll_total.labels(sim_id=str(sim["id"]), outcome="rate_limited").inc()
+                    wait = min(float(e.reset_seconds or 60), 900.0)
+                    log.warning("rate limited on sim %s; backing off %.0fs", sim["id"], wait)
+                    await self._sleep(wait)
+                except AuthError as e:
+                    metrics.poll_total.labels(sim_id=str(sim["id"]), outcome="auth_error").inc()
+                    log.warning("auth failure sim=%s fp=%s", sim["id"], token_fingerprint(sim["token"]))
+                    await self.engine.on_auth_failure(sim, str(e))
+                except SilentLinkError as e:
+                    metrics.poll_total.labels(sim_id=str(sim["id"]), outcome="error").inc()
+                    log.warning("poll error sim=%s: %s", sim["id"], e)
+                    await self.engine.on_outage(sim, str(e))
 
-        await self.engine.maybe_daily_summary()
+                await self.engine.check_expiry(sim)
+
+            await self.engine.maybe_daily_summary()
+        finally:
+            # Always detach the buffer before flushing so any re-entrant _fire()
+            # calls (none currently, but defensive) use the unbuffered path.
+            self.engine.set_buffer(None)
+            await buf.flush(self.engine._send)
+
         self._adapt(movement)
 
     async def _poll_sim(self, client, sim) -> bool:

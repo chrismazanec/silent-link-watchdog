@@ -36,7 +36,7 @@ def test_dashboard_open_when_auth_disabled(client):
 def test_dashboard_has_next_update_countdown(client):
     page = client.get("/")
     assert 'id="next-update"' in page.text
-    assert "next update in" in page.text  # the countdown script's label
+    assert "data-secs" in page.text or "idle" in page.text  # the countdown element is present
 
 
 def test_add_and_list_sim(client):
@@ -66,9 +66,10 @@ def test_action_shows_toast(client):
                     follow_redirects=True)
     assert r.status_code == 200
     assert 'class="toast' in r.text
-    assert "added" in r.text
-    # Toast is one-shot: a fresh GET no longer shows it.
-    assert "added" not in client.get("/sims").text
+    assert "toasty" in r.text  # SIM name appears in the toast message
+    # Toast is one-shot: the toast div is gone on a fresh GET.
+    fresh = client.get("/sims").text
+    assert 'class="toast' not in fresh
 
 
 def test_failed_test_notify_shows_error_toast(client):

@@ -10,11 +10,31 @@ push delegated to an injected sender (defaults to ntfy). Covers:
 * paid-by expiry warning
 
 All timestamps are UTC. ``_now`` is module-level so tests can pin it.
+
+Coalescing
+----------
+When a poller cycle polls many SIMs, the same alert *kind* can fire on multiple
+SIMs in one pass (worst case: a global API outage fires one ``outage`` per SIM).
+To avoid a burst of near-identical pushes, the poller creates a ``NotifyBuffer``
+at the start of each tick, passes it to the engine, then calls
+``await buf.flush(sender)`` once at the very end of the cycle.
+
+The buffer accumulates pending entries per kind and collapses them:
+
+* **single entry** → message is byte-identical to the un-buffered path (the
+  single-SIM correctness invariant).
+* **multiple entries** → one combined push per kind; wording and priority rules
+  are described in ``NotifyBuffer.flush``.
+
+Per-SIM ``alert_state`` updates and ``log_event`` writes are NOT deferred — they
+still happen synchronously inside ``_fire``, so state bookkeeping is unaffected.
+Only the outbound push (``sender()``) is coalesced.
 """
 
 from __future__ import annotations
 
 import sqlite3
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Awaitable, Callable, Optional
 
@@ -22,6 +42,17 @@ from . import appconfig, metrics, models, notify
 from .silentlink import BalanceInfo
 
 Sender = Callable[..., Awaitable["notify.NotifyResult"]]
+
+# ntfy priority ordering (lower index = lower urgency).
+_PRIORITY_ORDER = ["min", "low", "default", "high", "max"]
+
+
+def _max_priority(a: str, b: str) -> str:
+    """Return whichever of a, b is the higher ntfy priority."""
+    order = _PRIORITY_ORDER
+    ai = order.index(a) if a in order else 2  # default fallback
+    bi = order.index(b) if b in order else 2
+    return order[max(ai, bi)]
 
 
 def _now() -> datetime:
@@ -52,17 +83,152 @@ def fmt(x: float) -> str:
     return f"${x:.2f}"
 
 
+@dataclass
+class _PendingAlert:
+    """One buffered alert waiting to be coalesced and pushed."""
+    sim_id: int | None
+    kind: str
+    title: str
+    body: str
+    priority: str
+    tags: list[str]
+    # Extra fields used when building combined messages.
+    sim_name: str = ""
+    # For low_balance: the tier that was crossed (used to pick combined wording).
+    tier: float | None = None
+    # For low_balance: the current balance (used in combined message detail).
+    balance: float | None = None
+
+
+class NotifyBuffer:
+    """Collects alerts during one poll cycle and flushes them at the end.
+
+    Usage::
+
+        buf = NotifyBuffer()
+        engine.set_buffer(buf)
+        # ... poll all SIMs ...
+        engine.set_buffer(None)
+        await buf.flush(engine._send)
+
+    ``flush`` sends at most one push per alert *kind*, collapsing N same-kind
+    alerts into a single combined notification (priority = most severe member).
+    """
+
+    def __init__(self) -> None:
+        # kind -> list of pending alerts (in arrival order)
+        self._pending: dict[str, list[_PendingAlert]] = {}
+
+    def add(self, alert: _PendingAlert) -> None:
+        self._pending.setdefault(alert.kind, []).append(alert)
+
+    async def flush(self, sender: Sender) -> None:
+        """Emit one push per kind; coalesce multiple same-kind alerts."""
+        for kind, alerts in self._pending.items():
+            if not alerts:
+                continue
+            if len(alerts) == 1:
+                # Single-alert path: message is byte-identical to the direct path.
+                a = alerts[0]
+                await sender(a.title, a.body, priority=a.priority, tags=a.tags)
+            else:
+                await self._flush_many(sender, kind, alerts)
+        self._pending.clear()
+
+    async def _flush_many(self, sender: Sender, kind: str, alerts: list[_PendingAlert]) -> None:
+        """Build and send a combined notification for N > 1 same-kind alerts."""
+        n = len(alerts)
+        # Priority = most severe member.
+        priority = alerts[0].priority
+        for a in alerts[1:]:
+            priority = _max_priority(priority, a.priority)
+
+        if kind == "outage":
+            title = f"Cannot reach silent.link — {n} SIMs affected"
+            body = "; ".join(a.sim_name for a in alerts)
+            tags = ["warning"]
+        elif kind == "recovery":
+            title = f"{n} SIMs: polling recovered"
+            body = "Balance polling is working again for: " + ", ".join(a.sim_name for a in alerts)
+            tags = ["white_check_mark"]
+        elif kind == "low_balance":
+            # Most severe = lowest balance among the set.
+            worst_alert = min(alerts, key=lambda a: a.balance if a.balance is not None else float("inf"))
+            parts = [
+                f"{a.sim_name} {fmt(a.balance)}" if a.balance is not None else a.sim_name
+                for a in alerts
+            ]
+            title = f"{n} SIMs are low: {', '.join(parts)}"
+            body = "Low balance on multiple SIMs: " + ", ".join(parts)
+            tags = ["warning"]
+        elif kind == "spike":
+            title = f"{n} SIMs: usage spike"
+            body = "\n".join(a.body for a in alerts)
+            tags = ["zap"]
+        elif kind == "expiry":
+            title = f"{n} SIMs: service expiring"
+            body = "\n".join(a.body for a in alerts)
+            tags = ["calendar"]
+        elif kind == "failure":
+            title = f"{n} SIMs: polling failing"
+            body = "\n".join(a.body for a in alerts)
+            tags = ["warning"]
+        else:
+            # Unknown kind: fall back to first alert's title with a count note.
+            a0 = alerts[0]
+            title = a0.title
+            body = "\n".join(a.body for a in alerts)
+            tags = alerts[0].tags
+
+        await sender(title, body, priority=priority, tags=tags)
+
+
 class AlertEngine:
     def __init__(self, sender: Sender | None = None):
         self._send = sender or notify.send
+        self._buffer: NotifyBuffer | None = None
+
+    def set_buffer(self, buf: NotifyBuffer | None) -> None:
+        """Attach or detach the cycle-scoped coalescing buffer."""
+        self._buffer = buf
 
     async def _fire(self, sim_id: int | None, kind: str, title: str, body: str, priority: str,
-                    tags: list[str] | None = None) -> bool:
-        """Send a notification. Returns True only if delivery succeeded — callers
-        must gate any 'already notified' state on this, so a failed send retries
-        on the next poll instead of being silently dropped."""
+                    tags: list[str] | None = None, *,
+                    _sim_name: str = "",
+                    _tier: float | None = None,
+                    _balance: float | None = None) -> bool:
+        """Record the alert and either push immediately or buffer for coalescing.
+
+        When a buffer is active (buffered path):
+          - the event log row is written immediately (per-SIM, per the requirement)
+          - the outbound push is deferred to ``NotifyBuffer.flush()``
+          - returns True so callers mark fire-once flags (delivery is assumed to
+            succeed; flush failures are not propagated back to per-SIM state)
+
+        When no buffer is active (unbuffered path, original behaviour):
+          - send, then log with success/failure annotation, update metrics
+          - returns True only if delivery succeeded so callers can retry on failure
+        """
+        if self._buffer is not None:
+            # Log the intent per-SIM now; defer only the outbound push.
+            models.log_event(sim_id, kind, title, body, priority)
+            if sim_id is not None:
+                metrics.alerts_total.labels(sim_id=str(sim_id), kind=kind).inc()
+            self._buffer.add(_PendingAlert(
+                sim_id=sim_id,
+                kind=kind,
+                title=title,
+                body=body,
+                priority=priority,
+                tags=list(tags or []),
+                sim_name=_sim_name,
+                tier=_tier,
+                balance=_balance,
+            ))
+            return True
+
+        # Unbuffered path: send first, then log with delivery status (original behaviour).
         result = await self._send(title, body, priority=priority, tags=tags or [])
-        # Log the event regardless so the dashboard reflects intent; note failures.
         logged_body = body if result.sent else f"{body}\n[delivery failed: {result.detail}]"
         models.log_event(sim_id, kind, title, logged_body, priority)
         if sim_id is not None:
@@ -103,6 +269,7 @@ class AlertEngine:
                 f"{name}: balance below {fmt(worst)}",
                 f"Balance is {fmt(balance)} (crossed {fmt(worst)}).",
                 priority, tags=["warning"],
+                _sim_name=name, _tier=worst, _balance=balance,
             )
             # Only mark tiers fired if delivered; otherwise retry next poll.
             if sent:
@@ -138,6 +305,7 @@ class AlertEngine:
             f"Dropped {fmt(drop)} in ~{minutes} min "
             f"(~{fmt(rate)}/min). Now {fmt(balance)}.",
             appconfig.PRIORITY["spike"], tags=["zap"],
+            _sim_name=name,
         )
         # Start the cooldown only on successful delivery, so a failed send retries.
         if sent:
@@ -178,10 +346,11 @@ class AlertEngine:
         if not state["outage_notified"] and (now - fail_since).total_seconds() >= window:
             mins = int((now - fail_since).total_seconds() // 60)
             sent = await self._fire(
-                sim_id, "failure",
+                sim_id, "outage",
                 f"{sim['name']}: polling failing",
                 f"Cannot reach silent.link for ~{mins} min ({detail}).",
                 appconfig.PRIORITY["outage"], tags=["warning"],
+                _sim_name=sim["name"],
             )
             if sent:
                 models.update_alert_state(sim_id, outage_notified=1)
@@ -201,6 +370,7 @@ class AlertEngine:
                 f"{sim['name']}: polling recovered",
                 "Balance polling is working again.",
                 appconfig.PRIORITY["recovery"], tags=["white_check_mark"],
+                _sim_name=sim["name"],
             )
 
         # Reset failure tracking. Clear the outage-notified flag only if the
@@ -230,6 +400,7 @@ class AlertEngine:
             f"{sim['name']}: service expiring",
             f"Service paid through {when} (~{int(days_left)} days). Top up to keep the number.",
             appconfig.PRIORITY["expiry"], tags=["calendar"],
+            _sim_name=sim["name"],
         )
         if sent:
             models.update_alert_state(sim["id"], paidby_notified=sim["paidby"])

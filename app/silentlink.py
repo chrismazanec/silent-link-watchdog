@@ -1,10 +1,17 @@
-"""Async client for the silent.link order + balance API.
+"""Async client for the silent.link order + balance + top-up API.
 
-Two-step flow (see silentlink-balance-api.md):
+Balance flow (see silentlink-balance-api.md):
     POST /api/v1/order        -> imsi, plan, paidby, activated   (no balance)
     POST /api/v1/checkbalance -> BALANCE (raw float), MSISDN, ICCID, LASTUPDATE
 
-The token is the sole credential. We never log it or full URLs. Honors the
+Top-up flow (the public /topup page is a thin client over these):
+    POST /api/v1/topup        -> creates a BTCPay invoice (keyed on IMSI only)
+    POST /api/v1/invoice      -> invoice status (New | Processing | Settled | ...)
+    GET  /api/v1/fee          -> current on-chain network fee added to BTC invoices
+
+Top-ups are keyed on the IMSI, NOT the token — no credential is involved, and the
+returned checkout link (processor.silent.link/i/<id>) carries no token. The order/
+balance token is the sole credential: we never log it or full URLs. Honors the
 documented 100 req / 15 min rate limit via the ratelimit-* response headers.
 """
 
@@ -42,6 +49,16 @@ class OrderInfo:
     plan_name: str | None
     paidby: str | None
     activated: bool | None
+
+
+@dataclass
+class TopupInvoice:
+    invoice_id: str
+    checkout_link: str
+    status: str
+    amount: str | None = None
+    currency: str | None = None
+    expires_at: float | None = None  # epoch seconds, when the invoice expires
 
 
 @dataclass
@@ -96,11 +113,7 @@ class SilentLinkClient:
     async def __aexit__(self, *exc) -> None:
         await self.aclose()
 
-    async def _post(self, path: str, payload: dict) -> httpx.Response:
-        try:
-            resp = await self._client.post(path, json=payload)
-        except httpx.HTTPError as e:
-            raise SilentLinkError(f"network error: {e.__class__.__name__}") from e
+    def _check(self, resp: httpx.Response) -> httpx.Response:
         if resp.status_code == 429:
             raise RateLimited(_rl_reset(resp))
         if resp.status_code in (401, 403):
@@ -108,6 +121,25 @@ class SilentLinkClient:
         if resp.status_code >= 400:
             raise SilentLinkError(f"HTTP {resp.status_code}")
         return resp
+
+    async def _post(self, path: str, payload: dict) -> httpx.Response:
+        try:
+            resp = await self._client.post(path, json=payload)
+        except httpx.HTTPError as e:
+            raise SilentLinkError(f"network error: {e.__class__.__name__}") from e
+        return self._check(resp)
+
+    async def _post_form(self, path: str, data: dict) -> httpx.Response:
+        # The top-up/invoice endpoints are form-encoded, not JSON. Override the
+        # client's default JSON Content-Type for this request.
+        try:
+            resp = await self._client.post(
+                path, data=data,
+                headers={"Content-Type": "application/x-www-form-urlencoded"},
+            )
+        except httpx.HTTPError as e:
+            raise SilentLinkError(f"network error: {e.__class__.__name__}") from e
+        return self._check(resp)
 
     async def get_order(self, token: str) -> OrderInfo:
         resp = await self._post("/api/v1/order", {"token": token})
@@ -141,6 +173,51 @@ class SilentLinkClient:
             ratelimit_remaining=_rl_remaining(resp),
             ratelimit_reset=_rl_reset(resp),
         )
+
+    async def create_topup(self, imsi: str, amount_usd: float) -> TopupInvoice:
+        """Create a BTCPay top-up invoice for a SIM, keyed on its IMSI.
+
+        Mirrors the public /topup page's POST. No token is sent or required.
+        The returned checkout link is where the user pays (BTC / Lightning /
+        Monero) — the app never handles funds itself.
+        """
+        resp = await self._post_form(
+            "/api/v1/topup",
+            {"imsi": imsi, "amount": f"{amount_usd:g}", "currency": "USD"},
+        )
+        body = resp.json()
+        if body.get("status") != "success":
+            raise SilentLinkError(f"topup status={body.get('status')!r}")
+        data = body["data"]
+        link = data.get("checkoutLink") or data.get("url")
+        if not data.get("id") or not link:
+            raise SilentLinkError("topup response missing invoice id/link")
+        exp = data.get("expirationTime")
+        return TopupInvoice(
+            invoice_id=data["id"],
+            checkout_link=link,
+            status=data.get("status") or "New",
+            amount=str(data.get("amount")) if data.get("amount") is not None else None,
+            currency=data.get("currency") or "USD",
+            expires_at=float(exp) if isinstance(exp, (int, float)) else None,
+        )
+
+    async def invoice_status(self, invoice_id: str) -> str:
+        """Current status of a top-up invoice: New | Processing | Settled | ..."""
+        resp = await self._post_form("/api/v1/invoice", {"invoiceId": invoice_id})
+        body = resp.json()
+        status = body.get("status")
+        if not status:
+            raise SilentLinkError("invoice response missing status")
+        return str(status)
+
+    async def get_fee(self) -> dict:
+        """On-chain network fee (USD) added to BTC invoices, plus the BTC/USD rate."""
+        try:
+            resp = await self._client.get("/api/v1/fee")
+        except httpx.HTTPError as e:
+            raise SilentLinkError(f"network error: {e.__class__.__name__}") from e
+        return self._check(resp).json()
 
 
 class MockClient:
@@ -188,6 +265,54 @@ class MockClient:
             ratelimit_remaining=99,
             ratelimit_reset=900.0,
         )
+
+    async def create_topup(self, imsi: str, amount_usd: float) -> TopupInvoice:
+        # Deterministic fake invoice; the checkout link points at a fake host so
+        # nothing real is contacted in --mock.
+        inv = f"mock-{imsi[-4:] or '0000'}-{int(amount_usd * 100):d}"
+        return TopupInvoice(
+            invoice_id=inv,
+            checkout_link=f"https://processor.silent.link/i/{inv}",
+            status="New",
+            amount=f"{amount_usd:g}",
+            currency="USD",
+            expires_at=None,
+        )
+
+    async def invoice_status(self, invoice_id: str) -> str:
+        # Mock invoices settle immediately so the happy path is exercisable.
+        return "Settled"
+
+    async def get_fee(self) -> dict:
+        return {"fee": "0.18", "currencyRate": 63592, "feeRate": 2.0, "blockTarget": 6}
+
+
+class SlowMockClient(MockClient):
+    """Deterministic offline client that walks the on-chain invoice state machine.
+
+    Each call to ``invoice_status`` advances the state one step along the
+    canonical progression ``New → Processing → Settled``.  The progression is
+    driven purely by a call counter — no wall-clock dependency — so tests are
+    stable regardless of execution speed.
+
+    Inherits everything from MockClient except ``invoice_status``, which is the
+    only method under test here.
+    """
+
+    # State sequence that mirrors a real on-chain top-up:
+    #   New       — invoice created, no payment detected yet
+    #   Processing — 0-conf broadcast detected, awaiting block confirmation
+    #   Settled   — fully confirmed; terminal paid state
+    _STATUS_SEQUENCE = ["New", "Processing", "Settled"]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._status_call = 0  # incremented each time invoice_status is called
+
+    async def invoice_status(self, invoice_id: str) -> str:
+        idx = min(self._status_call, len(self._STATUS_SEQUENCE) - 1)
+        self._status_call += 1
+        return self._STATUS_SEQUENCE[idx]
 
 
 def make_client(settings) -> "SilentLinkClient | MockClient":

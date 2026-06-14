@@ -5,53 +5,234 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}silent.link watchdog{% endblock %}</title>
   <style>
-    :root { color-scheme: light dark; }
+    :root {
+      color-scheme: light dark;
+
+      /* Interactive accent — Instrument Blue. The solid fill is constant (white
+         text reads on it in both schemes); the text/link tier is scheme-aware so
+         links and the sparkline clear 4.5:1 in light and dark alike. */
+      --accent:            #2b6fd4;
+      --accent-strong:     #1f57ab;
+      --accent-text:       light-dark(#2b6fd4, #7fb1f0);
+      --accent-soft:       light-dark(#2b6fd418, #7fb1f022);
+      --accent-soft-hover: light-dark(#2b6fd42e, #7fb1f036);
+
+      /* Functional status. Base hues drive fills/borders; the *-text tiers are
+         scheme-aware so status text passes AA over the OS surface. */
+      --success:        #5cb85c;
+      --warning:        #e8a13a;
+      --danger:         #d9534f;
+      --danger-strong:  #c4302b;
+      --success-text:   light-dark(#2f7d32, #74c976);
+      --warning-text:   light-dark(#8a6100, #f0b454);
+      --danger-text:    light-dark(#c4302b, #f08a86);
+      --muted-text:     light-dark(#5f5f5f, #a8a8a8);
+
+      /* Neutral hairlines over the OS surface. */
+      --hairline:      #88888844;
+      --hairline-soft: #88888833;
+      --field-border:  #88888866;
+
+      --r-xs: 4px; --r-sm: 6px; --r-md: 8px; --r-lg: 10px; --r-full: 999px;
+      --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    }
     * { box-sizing: border-box; }
     body { font: 15px/1.5 system-ui, sans-serif; margin: 0;
            background: Canvas; color: CanvasText; }
+    a { color: var(--accent-text); }
     header { display: flex; align-items: center; gap: 1.2rem;
-             padding: .8rem 1.2rem; border-bottom: 1px solid #8884; }
-    header a { text-decoration: none; color: inherit; opacity: .75; }
+             padding: .8rem 1.2rem; border-bottom: 1px solid var(--hairline); }
+    header a { text-decoration: none; color: inherit; opacity: .75; border-radius: var(--r-xs); }
     header a:hover, header a.active { opacity: 1; }
+    header a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; opacity: 1; }
     header .brand { font-weight: 600; opacity: 1; }
     header .spacer { flex: 1; }
     main { max-width: 880px; margin: 0 auto; padding: 1.5rem 1.2rem 4rem; }
-    h1 { font-size: 1.3rem; } h2 { font-size: 1.05rem; }
-    .card { border: 1px solid #8884; border-radius: 10px; padding: 1rem 1.1rem;
+    h1 { font-size: 1.3rem; text-wrap: balance; } h2 { font-size: 1.05rem; }
+    .card { border: 1px solid var(--hairline); border-radius: var(--r-lg); padding: 1rem 1.1rem;
             margin: .9rem 0; }
     .row { display: flex; align-items: baseline; gap: .6rem; flex-wrap: wrap; }
-    .balance { font-size: 1.8rem; font-weight: 600; }
-    .muted { opacity: .6; font-size: .85rem; }
-    .spark { color: #4a90d9; display: block; margin: .4rem 0; }
+    .balance { font-size: 1.8rem; font-weight: 600; line-height: 1.1; letter-spacing: -.01em; }
+    .muted { color: var(--muted-text); font-size: .85rem; }
+    .spark { color: var(--accent-text); display: block; margin: .4rem 0; }
     table { width: 100%; border-collapse: collapse; font-size: .9rem; }
-    th, td { text-align: left; padding: .35rem .5rem; border-bottom: 1px solid #8883; }
+    th, td { text-align: left; padding: .35rem .5rem; border-bottom: 1px solid var(--hairline-soft); }
+    .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
     input[type=text], input[type=number], input[type=password] { width: 100%; padding: .4rem .5rem;
-            border: 1px solid #8886; border-radius: 6px; background: Canvas; color: inherit; }
-    label { display: block; margin: .6rem 0 .2rem; font-size: .85rem; opacity: .8; }
-    button, .btn { font: inherit; padding: .4rem .8rem; border-radius: 6px;
-            border: 1px solid #8886; background: #4a90d922; color: inherit; cursor: pointer; }
-    button:hover { background: #4a90d944; }
-    .btn-danger { background: #d9534f22; }
+            border: 1px solid var(--field-border); border-radius: var(--r-sm); background: Canvas;
+            color: inherit; font: inherit; }
+    input::placeholder { color: var(--muted-text); opacity: 1; }
+    input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-color: var(--accent); }
+    label { display: block; margin: .6rem 0 .2rem; font-size: .85rem; opacity: .85; }
+    button, .btn { font: inherit; padding: .45rem .85rem; border-radius: var(--r-sm);
+            border: 1px solid var(--field-border); background: var(--accent-soft);
+            color: inherit; cursor: pointer; transition: background .15s var(--ease); }
+    button:hover, .btn:hover { background: var(--accent-soft-hover); }
+    button:focus-visible, .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    /* Confident solid fill for the one primary action on a screen. */
+    .btn-primary { background: var(--accent); color: #fff; border-color: transparent; }
+    .btn-primary:hover { background: var(--accent-strong); }
+    .btn-danger { background: var(--danger-strong); color: #fff; border-color: transparent; }
+    .btn-danger:hover { background: #a82822; }
     form.inline { display: inline; }
-    .pill { font-size: .75rem; padding: .1rem .5rem; border-radius: 999px;
-            border: 1px solid #8886; }
+    .pill { font-size: .75rem; padding: .1rem .5rem; border-radius: var(--r-full);
+            border: 1px solid var(--field-border); }
     .pill.on { background: #5cb85c33; } .pill.off { background: #8882; }
-    .pri-max { color: #d9534f; } .pri-high { color: #e8a13a; }
+    .pri-max { color: var(--danger-text); } .pri-high { color: var(--warning-text); }
     .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: .4rem 1rem; }
     .topic-row { display: flex; gap: .5rem; }
     .topic-row input { flex: 1; }
     .topic-row button { white-space: nowrap; }
     .toasts { position: fixed; top: 1rem; right: 1rem; z-index: 1000;
               display: flex; flex-direction: column; gap: .5rem; max-width: 360px; }
-    .toast { padding: .6rem .9rem; border-radius: 8px; border: 1px solid #8886;
+    .toast { padding: .6rem .9rem; border-radius: var(--r-md); border: 1px solid var(--field-border);
              background: Canvas; box-shadow: 0 2px 10px #0004;
-             animation: toastin .25s ease; }
-    .toast-success { border-color: #5cb85c; background: #5cb85c22; }
-    .toast-error   { border-color: #d9534f; background: #d9534f22; }
-    .toast-info    { border-color: #4a90d9; background: #4a90d922; }
+             animation: toastin .25s var(--ease); }
+    .toast-success { border-color: var(--success); background: #5cb85c22; }
+    .toast-error   { border-color: var(--danger);  background: #d9534f22; }
+    .toast-info    { border-color: var(--accent);  background: var(--accent-soft); }
     @keyframes toastin { from { transform: translateX(24px); opacity: 0; }
                          to { transform: none; opacity: 1; } }
     @media (max-width: 560px) { .grid2 { grid-template-columns: 1fr; } }
+    /* Comfortable tap targets on touch devices. */
+    @media (pointer: coarse) {
+      button, .btn { min-height: 44px; }
+      header a { padding-block: .5rem; }
+    }
+    /* Respect the user's motion preference: keep everything, drop the movement. */
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: .001ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: .001ms !important;
+        scroll-behavior: auto !important;
+      }
+    }
+    dialog { border: 1px solid var(--field-border); border-radius: var(--r-lg); background: Canvas;
+             color: CanvasText; padding: 1.2rem 1.3rem; width: min(400px, 92vw); }
+    dialog::backdrop { background: #0005; }
+    .modal-hdr { display: flex; align-items: center; margin-bottom: 1rem; }
+    .modal-hdr strong { flex: 1; font-size: 1rem; }
+    .modal-x { background: none; border: none; font-size: 1.2rem; cursor: pointer;
+               opacity: .55; color: inherit; padding: 0 .2rem; border-radius: var(--r-xs); }
+    .modal-x:hover { opacity: 1; }
+    .modal-x:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; opacity: 1; }
+    #topup-err { color: var(--danger-text); font-size: .88rem; margin-top: .5rem; display: none; }
+    /* Method tabs: a tight row of small secondary buttons */
+    .topup-methods { display: flex; gap: .3rem; flex-wrap: wrap; margin-bottom: .85rem; }
+    .topup-method { font-size: .82rem; padding: .3rem .65rem; }
+    .topup-method.active { background: var(--accent); color: #fff; border-color: transparent; font-weight: 600; }
+    /* QR frame: always white so the code is scannable regardless of OS color scheme */
+    #topup-qr-wrap { position: relative; width: 200px; height: 200px; margin: 0 auto .75rem;
+                     background: #fff; border-radius: var(--r-md); overflow: hidden;
+                     border: 1px solid var(--hairline); }
+    #topup-qr { display: block; width: 200px; height: 200px; }
+    #topup-qr-overlay { position: absolute; inset: 0; display: flex; align-items: center;
+                        justify-content: center; background: #fff; color: #555;
+                        font-size: .85rem; border-radius: var(--r-md); text-align: center;
+                        padding: .5rem; }
+    /* Copyable URI row */
+    .topup-uri-row { display: flex; align-items: center; gap: .4rem; margin: .4rem 0 .75rem; }
+    .topup-uri-code { flex: 1; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+                      font-size: .72rem; overflow: hidden; text-overflow: ellipsis;
+                      white-space: nowrap; background: var(--accent-soft);
+                      border-radius: var(--r-xs); padding: .3rem .45rem;
+                      border: 1px solid var(--hairline); color: inherit; }
+    /* Modal success banner */
+    .topup-success-box { display: flex; align-items: center; gap: .6rem;
+                         padding: .7rem .85rem; border-radius: var(--r-md);
+                         border: 1px solid var(--success); background: #5cb85c1a;
+                         margin-bottom: .75rem; }
+    .topup-success-icon { flex-shrink: 0; font-size: 1.1rem; font-weight: 700;
+                          color: var(--success-text); }
+
+    /* ── Status strip ── */
+    .status-strip { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap;
+      padding: .55rem .0rem; margin-bottom: .4rem; font-size: .85rem;
+      border-bottom: 1px solid var(--hairline); }
+    .status-strip-item { display: flex; align-items: baseline; gap: .3rem; }
+    .status-strip-label { color: var(--muted-text); }
+    .status-strip-value { font-weight: 500; }
+    .status-strip-sep { color: var(--hairline); }
+    .status-strip-spacer { flex: 1; }
+    .btn-strip { font: inherit; font-size: .82rem; padding: .3rem .7rem;
+      border-radius: var(--r-sm); border: 1px solid var(--field-border);
+      background: var(--accent-soft); color: inherit; cursor: pointer;
+      transition: background .15s var(--ease); }
+    .btn-strip:hover { background: var(--accent-soft-hover); }
+    .btn-strip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+    /* ── First-run / no-channel warning banner ── */
+    .banner-warn { display: flex; align-items: flex-start; gap: .6rem;
+      padding: .75rem 1rem; border-radius: var(--r-md);
+      border: 1px solid var(--warning); background: light-dark(#e8a13a18, #e8a13a22);
+      margin-bottom: 1.2rem; }
+    .banner-icon { flex-shrink: 0; font-weight: 700; font-size: 1rem;
+      color: var(--warning-text); width: 1.4em; text-align: center;
+      border: 1px solid var(--warning); border-radius: var(--r-xs);
+      padding: 0 .2em; }
+
+    /* ── SIM panel ── */
+    .sim-panel { border: 1px solid var(--hairline); border-radius: var(--r-lg);
+      padding: 1.2rem 1.3rem; margin: 1rem 0; }
+    .sim-panel-hdr { display: flex; align-items: baseline; gap: .6rem;
+      flex-wrap: wrap; margin-bottom: .9rem; }
+    .sim-panel-name { font-weight: 600; font-size: 1.05rem; flex: 1 1 auto; display: flex; align-items: baseline; gap: .5rem; }
+    .sim-panel-meta { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
+    .sim-hero { display: flex; align-items: flex-end; gap: 1.2rem; flex-wrap: wrap; margin-bottom: .7rem; }
+    .sim-hero-left { flex: 0 0 auto; }
+    .sim-hero-right { flex: 1 1 200px; min-width: 0; }
+    .balance-empty { color: var(--muted-text); }
+
+    /* Health badge */
+    .health-badge { display: inline-flex; align-items: center; gap: .3rem;
+      font-size: .8rem; font-weight: 600; padding: .2rem .55rem;
+      border-radius: var(--r-full); border: 1px solid; margin-top: .35rem; }
+    .health-icon { font-size: .75rem; }
+    .health-badge-ok { color: var(--success-text); border-color: var(--success); background: #5cb85c1a; }
+    .health-badge-low { color: var(--warning-text); border-color: var(--warning); background: #e8a13a1a; }
+    .health-badge-critical { color: var(--danger-text); border-color: var(--danger); background: #d9534f1a; }
+    .health-badge-unknown { color: var(--muted-text); border-color: var(--hairline); background: #8882; }
+
+    /* Status badge (auth error / outage) */
+    .status-badge { display: inline-flex; align-items: center; gap: .25rem;
+      font-size: .78rem; font-weight: 600; padding: .15rem .45rem;
+      border-radius: var(--r-full); border: 1px solid; }
+    .status-badge-critical { color: var(--danger-text); border-color: var(--danger); background: #d9534f1a; }
+    .status-badge-warn { color: var(--warning-text); border-color: var(--warning); background: #e8a13a1a; }
+
+    /* Burn-rate row */
+    .sim-burnrate { font-size: .875rem; margin: .3rem 0 .5rem; display: flex; align-items: baseline; gap: .4rem; flex-wrap: wrap; }
+    .burnrate-label { color: var(--muted-text); }
+    .burnrate-value { font-weight: 600; }
+
+    /* Sim metadata / actions */
+    .sim-meta-row { font-size: .825rem; color: var(--muted-text); display: flex; gap: .6rem; flex-wrap: wrap; margin-bottom: .7rem; }
+    .sim-actions { display: flex; gap: .5rem; flex-wrap: wrap; }
+
+    /* Alert severity in event table */
+    .alert-sev { display: inline-block; width: 1.1em; text-align: center;
+      font-weight: 700; font-size: .9em; }
+    .alert-sev-critical { color: var(--danger-text); }
+    .alert-sev-high { color: var(--warning-text); }
+    .alert-sev-default { color: var(--muted-text); }
+    .nowrap { white-space: nowrap; }
+
+    /* Settings: field hints */
+    .field-hint { margin: .2rem 0 .6rem; font-size: .82rem; line-height: 1.4; }
+
+    /* Settings: advanced details */
+    .advanced-card { padding: 0; overflow: hidden; }
+    .advanced-summary { padding: .9rem 1.1rem; font-size: .9rem; font-weight: 600;
+      cursor: pointer; list-style: none; display: flex; align-items: center; gap: .5rem; }
+    .advanced-summary::-webkit-details-marker { display: none; }
+    .advanced-summary::before { content: '▶'; font-size: .7rem; color: var(--muted-text);
+      transition: transform .15s var(--ease); }
+    details[open] .advanced-summary::before { transform: rotate(90deg); }
+    .advanced-card > :not(summary) { padding: 0 1.1rem 1rem; }
+    @media (prefers-reduced-motion: reduce) {
+      .advanced-summary::before { transition: none; }
+    }
   </style>
 </head>
 <body>
@@ -67,6 +248,263 @@
   <main>
     {% block content %}{% endblock %}
   </main>
+
+  <!-- top-up modal -->
+  <dialog id="topup-modal">
+    <div class="modal-hdr">
+      <strong id="topup-modal-title">Top up</strong>
+      <button class="modal-x" onclick="closeTopup()" title="Close">✕</button>
+    </div>
+
+    <div id="topup-form-view">
+      <form id="topup-form">
+        <label for="topup-amount">Amount (USD)</label>
+        <input type="text" id="topup-amount" inputmode="decimal" placeholder="e.g. 5" required autofocus>
+        <p class="muted field-hint">
+          Pay in Bitcoin, Lightning, or Monero on silent.link's checkout page.
+          The top-up uses only the SIM's IMSI — the token is never sent.
+        </p>
+        <div id="topup-err" role="alert"></div>
+        <button type="submit" id="topup-submit" class="btn-primary" style="margin-top:.8rem; width:100%">Create invoice</button>
+      </form>
+    </div>
+
+    <div id="topup-invoice-view" style="display:none">
+      <div class="row" style="margin-bottom:.75rem; align-items:center">
+        <div class="balance" id="topup-amount-display"></div>
+        <span class="health-badge health-badge-unknown" id="topup-status-pill" aria-live="polite">
+          <span class="health-icon" id="topup-status-icon" aria-hidden="true">…</span>
+          <span id="topup-status-text">Waiting for payment — not received yet</span>
+        </span>
+      </div>
+      {# Success banner — hidden until payment settles #}
+      <div id="topup-success-banner" style="display:none" role="status" aria-live="polite">
+        <div class="topup-success-box">
+          <span aria-hidden="true" class="topup-success-icon">✓</span>
+          <div>
+            <strong id="topup-success-msg">Payment received</strong>
+            <div class="muted" style="margin-top:.1rem; font-size:.85rem">Balance will refresh on the next poll.</div>
+          </div>
+        </div>
+      </div>
+      <div class="topup-methods">
+        <button class="btn topup-method active" data-method="BTC-LN">Lightning</button>
+        <button class="btn topup-method" data-method="BTC-CHAIN">Bitcoin</button>
+        <button class="btn topup-method" data-method="XMR-CHAIN">Monero</button>
+        <button class="btn topup-method" data-method="trocador">Altcoins ↗</button>
+      </div>
+      <div id="topup-qr-wrap">
+        <img id="topup-qr" src="" alt="Payment QR">
+        <div id="topup-qr-overlay">—</div>
+      </div>
+      <div id="topup-uri-wrap" style="display:none">
+        <div class="topup-uri-row">
+          <code id="topup-uri-text" class="topup-uri-code"></code>
+          <button id="topup-copy-btn" onclick="copyTopupUri()" style="white-space:nowrap">Copy</button>
+        </div>
+      </div>
+      <p style="margin:.2rem 0 .5rem">
+        <a class="btn btn-primary" id="topup-checkout-link" href="#" target="_blank" rel="noopener noreferrer">Open checkout ↗</a>
+      </p>
+      <p class="muted" id="topup-status-hint" style="font-size:.8rem; margin:0">
+        Status updates every 30 s; balance refreshes once settled.
+      </p>
+    </div>
+  </dialog>
+  <script>
+  (function () {
+    var _simId = null, _topupId = null, _method = 'BTC-LN', _timer = null, _currentUri = '', _lastStatusData = null;
+
+    window.openTopup = function (simId, simName) {
+      _simId = simId; _topupId = null; _lastStatusData = null;
+      clearTimeout(_timer);
+      document.getElementById('topup-modal-title').textContent = 'Top up ' + simName;
+      document.getElementById('topup-form-view').style.display = '';
+      document.getElementById('topup-invoice-view').style.display = 'none';
+      document.getElementById('topup-amount').value = '';
+      var err = document.getElementById('topup-err');
+      err.textContent = ''; err.style.display = 'none';
+      var btn = document.getElementById('topup-submit');
+      btn.disabled = false; btn.textContent = 'Create invoice';
+      document.getElementById('topup-modal').showModal();
+      setTimeout(function () { document.getElementById('topup-amount').focus(); }, 50);
+    };
+
+    window.closeTopup = function () {
+      clearTimeout(_timer);
+      document.getElementById('topup-modal').close();
+    };
+
+    // Method tab switching
+    document.querySelectorAll('.topup-method').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        document.querySelectorAll('.topup-method').forEach(function (b) { b.classList.remove('active'); });
+        this.classList.add('active');
+        _method = this.dataset.method;
+        if (_method === 'trocador') {
+          var overlay = document.getElementById('topup-qr-overlay');
+          overlay.textContent = 'Altcoin swaps via Trocador — $10 minimum';
+          overlay.style.display = 'flex';
+          document.getElementById('topup-qr').src = '';
+          document.getElementById('topup-uri-wrap').style.display = 'none';
+          _currentUri = '';
+          if (_topupId) window.open(document.getElementById('topup-checkout-link').href, '_blank', 'noopener,noreferrer');
+        } else {
+          // Re-render the status label for the newly selected method.
+          if (_lastStatusData) { _applyModalStatus(_lastStatusData); }
+          if (_topupId) { loadQr(); }
+        }
+      });
+    });
+
+    window.copyTopupUri = function () {
+      if (!_currentUri) return;
+      navigator.clipboard.writeText(_currentUri).then(function () {
+        var btn = document.getElementById('topup-copy-btn');
+        btn.textContent = 'Copied!';
+        setTimeout(function () { btn.textContent = 'Copy'; }, 1500);
+      });
+    };
+
+    function loadQr() {
+      var overlay = document.getElementById('topup-qr-overlay');
+      var img = document.getElementById('topup-qr');
+      var uriWrap = document.getElementById('topup-uri-wrap');
+      overlay.textContent = 'Loading…';
+      overlay.style.display = 'flex';
+      uriWrap.style.display = 'none';
+      _currentUri = '';
+      img.src = '';
+      img.onload = function () { overlay.style.display = 'none'; };
+      img.onerror = function () { overlay.textContent = 'QR unavailable'; };
+      img.src = '/topups/' + _topupId + '/qr?method=' + _method + '&_=' + Date.now();
+      // Fetch the payment URI for display/copy in parallel
+      fetch('/topups/' + _topupId + '/payment-uri?method=' + _method)
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (d) {
+          if (!d || !d.uri) return;
+          _currentUri = d.uri;
+          var raw = d.uri.replace(/^[a-z]+:/i, '');
+          document.getElementById('topup-uri-text').textContent = raw;
+          uriWrap.style.display = '';
+        })
+        .catch(function () {});
+    }
+
+    function _applyModalStatus(d) {
+      // Apply a status response to the modal pill + hint text.
+      // Returns true if polling should stop (terminal state).
+      _lastStatusData = d;
+      var pill = document.getElementById('topup-status-pill');
+      var icon = document.getElementById('topup-status-icon');
+      var textEl = document.getElementById('topup-status-text');
+      var hint = document.getElementById('topup-status-hint');
+      var successBanner = document.getElementById('topup-success-banner');
+      var successMsg = document.getElementById('topup-success-msg');
+
+      // Prefer the per-method label when we know the method.
+      var label = d.label;
+      if (d.labels_by_method && _method && d.labels_by_method[_method]) {
+        label = d.labels_by_method[_method];
+      }
+      textEl.textContent = label;
+
+      if (d.paid) {
+        icon.textContent = '✓';
+        pill.className = 'health-badge health-badge-ok';
+        hint.style.display = 'none';
+        successMsg.textContent = 'Payment received — $' + parseFloat(document.getElementById('topup-amount-display').textContent.replace('$','') || '0').toFixed(2) + ' added to balance';
+        successBanner.style.display = '';
+        return true; // terminal — stop polling
+      }
+      if (d.confirming) {
+        icon.textContent = '⧗';
+        pill.className = 'health-badge health-badge-low';
+        hint.textContent = 'Payment detected — waiting for blockchain confirmation. Checking every 30 s.';
+        return false; // keep polling
+      }
+      if (d.dead) {
+        icon.textContent = '✕';
+        pill.className = 'health-badge health-badge-critical';
+        hint.style.display = 'none';
+        return true; // terminal — stop polling
+      }
+      // New / waiting
+      icon.textContent = '…';
+      pill.className = 'health-badge health-badge-unknown';
+      return false; // keep polling
+    }
+
+    document.getElementById('topup-form').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var btn = document.getElementById('topup-submit');
+      btn.disabled = true; btn.textContent = 'Creating…';
+      var err = document.getElementById('topup-err');
+      err.textContent = ''; err.style.display = 'none';
+      fetch('/sims/' + _simId + '/topup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'Accept': 'application/json' },
+        body: 'amount=' + encodeURIComponent(document.getElementById('topup-amount').value),
+      })
+        .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+        .then(function (res) {
+          if (!res.ok || res.d.error) {
+            btn.disabled = false; btn.textContent = 'Create invoice';
+            err.textContent = res.d.error || 'Something went wrong — try again.';
+            err.style.display = '';
+            return;
+          }
+          var d = res.d;
+          _topupId = d.topup_id;
+          _method = 'BTC-LN';
+          document.querySelectorAll('.topup-method').forEach(function (b) {
+            b.classList.toggle('active', b.dataset.method === 'BTC-LN');
+          });
+          document.getElementById('topup-amount-display').textContent =
+            '$' + parseFloat(d.amount_usd).toFixed(2);
+          document.getElementById('topup-checkout-link').href = d.checkout_link;
+          // Reset status pill to initial waiting state.
+          var pill = document.getElementById('topup-status-pill');
+          var icon = document.getElementById('topup-status-icon');
+          var textEl = document.getElementById('topup-status-text');
+          pill.className = 'health-badge health-badge-unknown';
+          icon.textContent = '…';
+          // Show per-method initial label when method is known (Lightning vs on-chain).
+          textEl.textContent = 'Waiting for your Lightning payment — instant once paid';
+          document.getElementById('topup-success-banner').style.display = 'none';
+          document.getElementById('topup-form-view').style.display = 'none';
+          document.getElementById('topup-invoice-view').style.display = '';
+          loadQr();
+          schedulePoll(d.topup_id);
+        })
+        .catch(function () {
+          btn.disabled = false; btn.textContent = 'Create invoice';
+          err.textContent = 'Network error — try again.'; err.style.display = '';
+        });
+    });
+
+    function schedulePoll(topupId) {
+      // Polling continues through "Processing" (on-chain 0-conf detected but not confirmed).
+      // Only stops when paid (Settled/Confirmed/Complete) or dead (Expired/Invalid).
+      _timer = setTimeout(function () {
+        fetch('/topups/' + topupId + '/status', { headers: { 'Accept': 'application/json' } })
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (d) {
+            if (!d) { schedulePoll(topupId); return; }
+            var terminal = _applyModalStatus(d);
+            if (!terminal) {
+              schedulePoll(topupId);
+            }
+          })
+          .catch(function () { schedulePoll(topupId); });
+      }, 30000);
+    }
+
+    document.getElementById('topup-modal').addEventListener('close', function () {
+      clearTimeout(_timer);
+    });
+  })();
+  </script>
 
   {% set _flashes = flashes if flashes is defined else [] %}
   {% if _flashes %}

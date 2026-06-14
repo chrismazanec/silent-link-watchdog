@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from app import alerts, appconfig, models
-from app.alerts import AlertEngine
+from app.alerts import AlertEngine, NotifyBuffer
 from app.notify import NotifyResult
 from app.silentlink import BalanceInfo
 
@@ -214,3 +214,205 @@ async def test_daily_summary_once_per_day(memdb, monkeypatch):
     before = len(sender.calls)
     await eng.maybe_daily_summary()
     assert len(sender.calls) == before  # only once per day
+
+
+# ---------------------------------------------------------------------------
+# Coalescing (NotifyBuffer) tests — issue #13
+# ---------------------------------------------------------------------------
+
+def _add_named_sim(name: str) -> object:
+    sid = models.add_sim(name, f"tok-{name}")
+    return models.get_sim(sid)
+
+
+async def _run_buffered(eng: AlertEngine, sender, coro):
+    """Run *coro* (an async thunk) inside a buffer cycle and flush."""
+    buf = NotifyBuffer()
+    eng.set_buffer(buf)
+    try:
+        await coro()
+    finally:
+        eng.set_buffer(None)
+    await buf.flush(sender)
+
+
+async def test_single_outage_message_is_byte_identical(memdb, monkeypatch):
+    """Single SIM outage inside a buffered cycle → same title/body as today."""
+    sender = FakeSender()
+    eng = AlertEngine(sender)
+    sim = _add_named_sim("travel")
+    appconfig.set("outage_window", 0)  # fire immediately
+
+    t0 = datetime(2026, 6, 11, 12, 0, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr(alerts, "_now", lambda: t0)
+
+    async def _run():
+        await eng.on_outage(sim, "network error")
+
+    await _run_buffered(eng, sender, _run)
+
+    # Exactly one push.
+    assert len(sender.calls) == 1
+    # Message byte-identical to the original single-SIM path.
+    assert sender.calls[0]["title"] == "travel: polling failing"
+    assert "Cannot reach silent.link" in sender.calls[0]["body"]
+
+
+async def test_global_outage_coalesces_to_one_push(memdb, monkeypatch):
+    """Multiple SIMs failing in one cycle → exactly ONE push, combined title."""
+    sender = FakeSender()
+    eng = AlertEngine(sender)
+    sim_a = _add_named_sim("alpha")
+    sim_b = _add_named_sim("beta")
+    sim_c = _add_named_sim("gamma")
+    appconfig.set("outage_window", 0)  # fire immediately
+
+    t0 = datetime(2026, 6, 11, 12, 0, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr(alerts, "_now", lambda: t0)
+
+    async def _run():
+        for sim in (sim_a, sim_b, sim_c):
+            await eng.on_outage(sim, "connection refused")
+
+    await _run_buffered(eng, sender, _run)
+
+    # Exactly ONE outbound push (three SIMs, one notification).
+    assert len(sender.calls) == 1
+    title = sender.calls[0]["title"]
+    assert "3" in title
+    assert "silent.link" in title.lower() or "SIM" in title
+
+    # Per-SIM state updated: each SIM has outage_notified=1.
+    for sim in (sim_a, sim_b, sim_c):
+        state = models.get_alert_state(sim["id"])
+        assert state["outage_notified"] == 1, f"outage_notified not set for {sim['name']}"
+
+
+async def test_global_outage_per_sim_event_log(memdb, monkeypatch):
+    """Buffered outage cycle still writes individual event-log rows per SIM."""
+    sender = FakeSender()
+    eng = AlertEngine(sender)
+    sim_a = _add_named_sim("simA")
+    sim_b = _add_named_sim("simB")
+    appconfig.set("outage_window", 0)
+
+    t0 = datetime(2026, 6, 11, 12, 0, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr(alerts, "_now", lambda: t0)
+
+    async def _run():
+        await eng.on_outage(sim_a, "timeout")
+        await eng.on_outage(sim_b, "timeout")
+
+    await _run_buffered(eng, sender, _run)
+
+    # Event log has one row per SIM (not one combined row).
+    events = models.recent_events(20)
+    outage_events = [e for e in events if e["kind"] == "outage"]
+    assert len(outage_events) == 2
+    event_names = {e["sim_name"] for e in outage_events}
+    assert event_names == {"simA", "simB"}
+
+
+async def test_multi_sim_low_balance_coalesces(memdb):
+    """Multiple SIMs tripping low-balance in one cycle → single combined push."""
+    sender = FakeSender()
+    eng = AlertEngine(sender)
+    sim_a = _add_named_sim("Travel")
+    sim_b = _add_named_sim("Backup")
+    sim_c = _add_named_sim("Home")
+
+    # All three drop below $1 (which is a "high" tier) and $0.5 ("high") tier.
+    # sim_c drops all the way to $0.20, crossing $0.25 ("max") — worst severity.
+    async def _run():
+        await eng.evaluate_reading(sim_a, _info(0.88))   # crosses 1.0 and lower
+        await eng.evaluate_reading(sim_b, _info(0.42))
+        await eng.evaluate_reading(sim_c, _info(0.20))   # crosses 0.25 (max priority)
+
+    await _run_buffered(eng, sender, _run)
+
+    # Only one push for low_balance (plus possibly one for recovery, which there
+    # won't be since none had outage_notified set).
+    low_calls = [c for c in sender.calls if "low" in c["title"].lower() or "SIM" in c["title"]]
+    assert len(low_calls) == 1, f"expected 1 low_balance push, got {len(sender.calls)}: {sender.calls}"
+
+    combined = low_calls[0]
+    # Priority driven by worst member (sim_c at $0.20 crosses $0.25 tier → max).
+    assert combined["priority"] == "max"
+    # All three SIM names appear somewhere.
+    for name in ("Travel", "Backup", "Home"):
+        assert name in combined["title"] or name in combined["body"], \
+            f"{name} not mentioned in combined alert"
+
+    # Per-SIM fired_tiers still updated individually.
+    for sim in (sim_a, sim_b, sim_c):
+        tiers = models.get_fired_tiers(sim["id"])
+        assert len(tiers) > 0, f"no tiers fired for {sim['name']}"
+
+
+async def test_single_low_balance_message_is_byte_identical(memdb):
+    """Single SIM low-balance in a buffered cycle → title/body identical to today."""
+    sender_direct = FakeSender()
+    eng_direct = AlertEngine(sender_direct)
+    sim_direct = _add_named_sim("direct")
+
+    # Capture the un-buffered (today's) message.
+    await eng_direct.evaluate_reading(sim_direct, _info(2.50))
+    assert sender_direct.calls, "expected a low_balance alert"
+    expected_title = sender_direct.calls[-1]["title"]
+    expected_body = sender_direct.calls[-1]["body"]
+
+    # Now replay through the buffer with a fresh SIM.
+    sender_buf = FakeSender()
+    eng_buf = AlertEngine(sender_buf)
+    sim_buf = _add_named_sim("direct2")
+
+    async def _run():
+        await eng_buf.evaluate_reading(sim_buf, _info(2.50))
+
+    await _run_buffered(eng_buf, sender_buf, _run)
+
+    assert len(sender_buf.calls) == 1
+    # Title and body must be byte-for-byte identical (modulo the SIM name).
+    # Replace the sim name to make them comparable.
+    def norm(s: str) -> str:
+        return s.replace("direct2", "direct")
+
+    assert norm(sender_buf.calls[0]["title"]) == expected_title
+    assert norm(sender_buf.calls[0]["body"]) == expected_body
+
+
+async def test_recovery_coalesces_for_multiple_sims(memdb, monkeypatch):
+    """Recovery messages for multiple SIMs in one cycle → one combined push."""
+    sender = FakeSender()
+    eng = AlertEngine(sender)
+    sim_a = _add_named_sim("recA")
+    sim_b = _add_named_sim("recB")
+
+    # Mark both SIMs as having had an outage that was announced.
+    for sim in (sim_a, sim_b):
+        models.update_alert_state(
+            sim["id"],
+            outage_notified=1,
+            fail_since="2026-06-11T11:00:00+00:00",
+            fail_count=3,
+        )
+
+    async def _run():
+        # A successful read triggers recovery.
+        await eng.evaluate_reading(sim_a, _info(5.0))
+        await eng.evaluate_reading(sim_b, _info(4.5))
+
+    await _run_buffered(eng, sender, _run)
+
+    recovery_calls = [c for c in sender.calls if "recover" in c["title"].lower()]
+    assert len(recovery_calls) == 1, \
+        f"expected 1 recovery push, got: {[c['title'] for c in sender.calls]}"
+    body = recovery_calls[0]["body"]
+    assert "recA" in body or "recA" in recovery_calls[0]["title"]
+    assert "recB" in body or "recB" in recovery_calls[0]["title"]
+
+    # Per-SIM state reset.
+    for sim in (sim_a, sim_b):
+        state = models.get_alert_state(sim["id"])
+        assert state["outage_notified"] == 0
+        assert state["fail_count"] == 0

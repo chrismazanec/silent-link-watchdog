@@ -1,0 +1,176 @@
+{% extends "base.html" %}
+{% block title %}Invoice — silent.link watchdog{% endblock %}
+{% block content %}
+
+<div class="status-strip">
+  <span class="status-strip-item">
+    <span class="status-strip-label">SIM</span>
+    <span class="status-strip-value">{{ topup['sim_name'] }}</span>
+  </span>
+  {% if topup['sim_imsi'] %}
+  <span class="status-strip-sep">·</span>
+  <span class="status-strip-item">
+    <span class="status-strip-label">IMSI</span>
+    <span class="status-strip-value">{{ topup['sim_imsi'] }}</span>
+  </span>
+  {% endif %}
+  <span class="status-strip-spacer"></span>
+  <a class="btn-strip" href="/sims/{{ topup['sim_id'] }}/topup">New top-up</a>
+</div>
+
+<h1 style="margin-top:1rem">Invoice</h1>
+
+<div class="sim-panel">
+  {# ── Amount + status ── #}
+  <div class="sim-hero">
+    <div class="sim-hero-left">
+      <div class="balance">${{ '%.2f'|format(topup['amount_usd']) }}</div>
+      <div style="margin-top:.35rem">
+        <span class="health-badge
+          {% if paid %}health-badge-ok
+          {% elif dead %}health-badge-critical
+          {% elif confirming %}health-badge-low
+          {% else %}health-badge-unknown{% endif %}"
+          id="status-pill"
+          aria-live="polite">
+          <span class="health-icon" id="status-icon" aria-hidden="true">
+            {% if paid %}✓{% elif dead %}✕{% elif confirming %}⧗{% else %}…{% endif %}
+          </span>
+          <span id="status-text">{{ label }}</span>
+        </span>
+      </div>
+    </div>
+  </div>
+
+  {# ── Success moment (shown once settled) ── #}
+  <div id="invoice-success-banner" style="display:none"
+       role="status" aria-live="polite">
+    <div class="invoice-success">
+      <span class="invoice-success-icon" aria-hidden="true">✓</span>
+      <div>
+        <strong>Payment received — ${{ '%.2f'|format(topup['amount_usd']) }} added to balance</strong>
+        <div class="muted invoice-success-sub" id="invoice-success-balance"></div>
+      </div>
+      <button class="invoice-success-dismiss" onclick="this.closest('#invoice-success-banner').style.display='none'"
+              aria-label="Dismiss">✕</button>
+    </div>
+  </div>
+
+  {# ── Action / message ── #}
+  {% if paid %}
+  <p style="margin:.5rem 0 0">Payment received. The balance will refresh on the next poll —
+    <a href="/">back to the dashboard</a>.</p>
+  {% elif dead %}
+  <p class="muted" style="margin:.5rem 0 0">This invoice is no longer payable.
+    <a href="/sims/{{ topup['sim_id'] }}/topup">Start a new top-up</a>.</p>
+  {% elif confirming %}
+  <div class="sim-burnrate">
+    <p style="margin:0">
+      Payment detected on-chain. Waiting for blockchain confirmation — this typically takes 10–60 minutes.
+      This page checks automatically every 30 seconds.
+    </p>
+  </div>
+  {% else %}
+  <div class="sim-burnrate">
+    <p style="margin:0">
+      Pay this invoice on silent.link's checkout page (Bitcoin, Lightning, or Monero).
+    </p>
+  </div>
+  <div class="sim-actions" style="margin-top:.2rem">
+    <a class="btn btn-primary" id="checkout-link"
+       href="{{ topup['checkout_link'] }}"
+       target="_blank" rel="noopener noreferrer">Open checkout ↗</a>
+  </div>
+  <p class="muted field-hint" style="margin-top:.7rem">
+    This page checks payment status automatically every 30 seconds. Once settled,
+    the balance will refresh on the next poll. The invoice expires if left unpaid.
+  </p>
+  {% endif %}
+</div>
+
+{# Hidden status driver — data stored on the element, polled by script below #}
+<div id="topup-status"
+     data-url="/topups/{{ topup['id'] }}/status"
+     data-done="{{ '1' if done else '0' }}"
+     data-amount="{{ '%.2f'|format(topup['amount_usd']) }}"
+     aria-live="off"
+     hidden></div>
+
+<style>
+.invoice-success {
+  display: flex; align-items: center; gap: .75rem;
+  padding: .85rem 1rem; border-radius: var(--r-md);
+  border: 1px solid var(--success); background: #5cb85c1a;
+  margin: .6rem 0 .5rem;
+}
+.invoice-success-icon {
+  flex-shrink: 0; font-size: 1.3rem; font-weight: 700;
+  color: var(--success-text); width: 1.6em; text-align: center;
+}
+.invoice-success-dismiss {
+  margin-left: auto; background: none; border: none; cursor: pointer;
+  opacity: .55; color: inherit; font-size: 1rem; padding: 0 .2rem;
+  border-radius: var(--r-xs); flex-shrink: 0;
+}
+.invoice-success-dismiss:hover { opacity: 1; }
+.invoice-success-dismiss:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; opacity: 1; }
+.invoice-success-sub { margin-top: .15rem; }
+</style>
+
+<script>
+(function () {
+  var box = document.getElementById('topup-status');
+  if (!box || box.dataset.done === '1') return;
+  var pill = document.getElementById('status-pill');
+  var icon = document.getElementById('status-icon');
+  var text = document.getElementById('status-text');
+  var url = box.dataset.url;
+  var amount = box.dataset.amount;
+  var successBanner = document.getElementById('invoice-success-banner');
+  var successBalance = document.getElementById('invoice-success-balance');
+
+  function applyState(d) {
+    text.textContent = d.label;
+    if (d.paid) {
+      icon.textContent = '✓';
+      pill.className = 'health-badge health-badge-ok';
+      // Show the success moment
+      successBanner.style.display = '';
+      successBalance.textContent = 'Balance will refresh on the next poll.';
+      return true; // terminal
+    }
+    if (d.confirming) {
+      icon.textContent = '⧗';
+      pill.className = 'health-badge health-badge-low';
+      return false; // keep polling
+    }
+    if (d.dead) {
+      icon.textContent = '✕';
+      pill.className = 'health-badge health-badge-critical';
+      return true; // terminal
+    }
+    // New / waiting
+    icon.textContent = '…';
+    pill.className = 'health-badge health-badge-unknown';
+    return false; // keep polling
+  }
+
+  function poll() {
+    fetch(url, { headers: { 'Accept': 'application/json' } })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) {
+        if (!d) { setTimeout(poll, 30000); return; }
+        var terminal = applyState(d);
+        if (!terminal) {
+          setTimeout(poll, 30000);
+        } else if (d.paid) {
+          // Reload after a short pause so server-rendered page reflects settled state.
+          setTimeout(function () { location.reload(); }, 2500);
+        }
+      })
+      .catch(function () { setTimeout(poll, 30000); });
+  }
+  setTimeout(poll, 30000);
+})();
+</script>
+{% endblock %}

@@ -131,3 +131,56 @@ def recent_events(limit: int = 50) -> list[sqlite3.Row]:
         "LEFT JOIN sims s ON s.id = e.sim_id ORDER BY e.created_at DESC, e.id DESC LIMIT ?",
         (limit,),
     )
+
+
+# --- top-ups ---------------------------------------------------------------
+
+# Terminal paid statuses — blockchain confirmed (or Lightning settled).
+# "Processing" means 0-conf detected but NOT yet confirmed; keep polling.
+TOPUP_PAID = {"Settled", "Complete", "Confirmed"}
+# Non-terminal in-flight status — payment detected, awaiting confirmation.
+TOPUP_CONFIRMING = {"Processing"}
+# Terminal failure statuses.
+TOPUP_DEAD = {"Expired", "Invalid"}
+
+
+def create_topup(sim_id: int, *, invoice_id: str, amount_usd: float, currency: str,
+                 status: str, checkout_link: str) -> int:
+    return db.execute(
+        "INSERT INTO topups(sim_id, invoice_id, amount_usd, currency, status, checkout_link) "
+        "VALUES(?, ?, ?, ?, ?, ?)",
+        (sim_id, invoice_id, amount_usd, currency, status, checkout_link),
+    )
+
+
+def get_topup(topup_id: int) -> sqlite3.Row | None:
+    return db.query_one(
+        "SELECT t.*, s.name AS sim_name, s.imsi AS sim_imsi FROM topups t "
+        "JOIN sims s ON s.id = t.sim_id WHERE t.id=?",
+        (topup_id,),
+    )
+
+
+def get_topup_by_invoice(invoice_id: str) -> sqlite3.Row | None:
+    return db.query_one("SELECT * FROM topups WHERE invoice_id=?", (invoice_id,))
+
+
+def update_topup_status(topup_id: int, status: str, *, settled: bool = False) -> None:
+    if settled:
+        db.execute(
+            "UPDATE topups SET status=?, updated_at=datetime('now'), "
+            "settled_at=COALESCE(settled_at, datetime('now')) WHERE id=?",
+            (status, topup_id),
+        )
+    else:
+        db.execute(
+            "UPDATE topups SET status=?, updated_at=datetime('now') WHERE id=?",
+            (status, topup_id),
+        )
+
+
+def topups_for_sim(sim_id: int, limit: int = 10) -> list[sqlite3.Row]:
+    return db.query(
+        "SELECT * FROM topups WHERE sim_id=? ORDER BY created_at DESC, id DESC LIMIT ?",
+        (sim_id, limit),
+    )
