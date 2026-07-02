@@ -16,8 +16,11 @@ something strangers can run.
   Adds a `silentlink_topups_total` metric (created/settled/failed).
 - **Optional PostgreSQL backend**: set `DATABASE_URL` to run on Postgres
   (psycopg3 + connection pool, tunable via `PG_POOL_MIN`/`PG_POOL_MAX`); SQLite
-  remains the zero-config default and pulls no new dependencies. Install the
-  `postgres` extra to enable it.
+  remains the zero-config default and pulls no new dependencies. For pip
+  installs, add the `postgres` extra; the Docker image ships the driver.
+  Compose gains a `--profile postgres` bundled database, and the Helm chart
+  takes `DATABASE_URL` via its Secret (`secrets.DATABASE_URL` or your
+  `existingSecret`).
 - **Tri-mode auth** (`AUTH_MODE=oidc|password|none`): single shared-password
   login (PBKDF2, `python -m app --hash-password`) and an explicit no-auth mode
   for trusted networks, alongside the existing OIDC flow.

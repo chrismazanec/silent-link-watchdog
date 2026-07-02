@@ -5,7 +5,8 @@ metadata:
   labels:
     {{- include "watchdog.labels" . | nindent 4 }}
 spec:
-  replicas: 1                 # single writer — SQLite on RWO PVC
+  replicas: 1                 # single writer — SQLite on RWO PVC; keep 1 even
+                              # on Postgres (a second poller double-notifies)
   strategy:
     type: Recreate            # never two pods on one PVC
   selector:

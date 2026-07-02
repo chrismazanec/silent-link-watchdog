@@ -13,7 +13,8 @@ authMode: oidc
 
 # Recommended: reference a Secret you manage yourself. Expected keys (subset,
 # per authMode): COOKIE_SECRET, OIDC_ISSUER, OIDC_CLIENT_ID, OIDC_CLIENT_SECRET,
-# AUTH_PASSWORD or AUTH_PASSWORD_HASH (from `python -m app --hash-password`).
+# AUTH_PASSWORD or AUTH_PASSWORD_HASH (from `python -m app --hash-password`),
+# and optionally DATABASE_URL (see below).
 existingSecret: ""
 
 # Or set them inline; non-empty entries are rendered into a chart-managed
@@ -25,6 +26,11 @@ secrets:
   OIDC_CLIENT_SECRET: ""
   AUTH_PASSWORD: ""
   AUTH_PASSWORD_HASH: ""
+  # Store in PostgreSQL instead of SQLite, e.g. a managed database:
+  #   postgresql://user:pass@host:5432/silentlink
+  # The chart doesn't run Postgres for you. When set, the SQLite path is
+  # ignored — you can disable persistence below.
+  DATABASE_URL: ""
 
 # Extra plain (non-secret) environment variables, e.g. OIDC_SCOPES.
 env: {}
@@ -42,6 +48,8 @@ tor:
   enabled: false
   image: osminogin/tor-simple:latest
 
+# Backs the SQLite database. Not needed (set enabled: false) when
+# DATABASE_URL points at Postgres.
 persistence:
   enabled: true
   size: 1Gi

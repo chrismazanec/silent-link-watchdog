@@ -16,6 +16,10 @@ silent-link-watchdog deployed.
 
   Tor sidecar enabled; silent.link is polled via socks5://127.0.0.1:9050.
 {{- end }}
+{{- if .Values.secrets.DATABASE_URL }}
+
+  Storage: PostgreSQL (DATABASE_URL is set; the SQLite path is ignored).
+{{- end }}
 
 UI (port-forward):
   kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "watchdog.fullname" . }} 8080:{{ .Values.service.port }}

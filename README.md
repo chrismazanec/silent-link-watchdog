@@ -186,14 +186,20 @@ When `DATABASE_URL` is set the app connects via a small connection pool
 schema is created automatically on first start. If `DATABASE_URL` is unset,
 `psycopg` is never imported and SQLite is used exactly as before.
 
-**compose example** — add to your `.env`:
+The published Docker image ships with the driver, so containers only need
+`DATABASE_URL` set.
 
-```dotenv
-DATABASE_URL=postgresql://watchdog:secret@db:5432/silentlink
-```
+- **compose**: `docker compose --profile postgres up -d` starts a bundled
+  `postgres:16-alpine`. In `.env`, set `POSTGRES_PASSWORD` and
 
-And add a `db` service (standard `postgres:16-alpine` image) to your compose
-file, with `DB_PATH` left unset (ignored when `DATABASE_URL` is present).
+  ```dotenv
+  DATABASE_URL=postgresql://watchdog:<that password>@db:5432/silentlink
+  ```
+
+- **Helm**: put `DATABASE_URL` in your `existingSecret` (or set
+  `secrets.DATABASE_URL`), pointing at a Postgres you run — e.g. a managed
+  database; the chart doesn't deploy one. You can then disable the SQLite PVC
+  with `persistence.enabled=false`.
 
 ## Tests
 

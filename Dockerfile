@@ -8,7 +8,10 @@ ENV PYTHONUNBUFFERED=1 \
 WORKDIR /app
 
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+# psycopg is baked into the image so DATABASE_URL works out of the box; it is
+# only imported when DATABASE_URL is set, so SQLite deployments are unaffected.
+RUN pip install --no-cache-dir -r requirements.txt \
+        "psycopg[binary]>=3.1" "psycopg_pool>=3.1"
 
 COPY app ./app
 
