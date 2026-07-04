@@ -4,6 +4,10 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    # Weekly from-scratch image build — catches upstream breakage (base image,
+    # apt/pip packages) that cached PR builds and edge builds would mask.
+    - cron: "14 6 * * 1"
 
 jobs:
   test:
@@ -28,11 +32,35 @@ jobs:
           --set ingress.enabled=true --set ingress.host=w.example.com
           --set secrets.COOKIE_SECRET=x > /dev/null
 
+  # Image build check: cached on PRs for fast feedback, from scratch on the
+  # weekly schedule. Skipped on main pushes — publish-edge builds there anyway.
   docker:
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
       - uses: docker/build-push-action@v6
         with:
           context: .
           push: false
+          no-cache: ${{ github.event_name == 'schedule' }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  # Continuous delivery: every green push to main publishes a multi-arch
+  # `edge` image. `latest` and version tags stay reserved for releases
+  # (release.yml, on v* tags). Edge images skip the release vetting process —
+  # the README says as much.
+  publish-edge:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [test, helm]
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/publish-image.yml
+    with:
+      gha-cache: true
+      tags: |
+        ghcr.io/nktrjsk/silent-link-watchdog:edge
+        ghcr.io/nktrjsk/silent-link-watchdog:edge-{sha7}

@@ -1,0 +1,54 @@
+# Reusable multi-arch image publish, shared by ci.yml (edge channel) and
+# release.yml (version tags + latest) so the two can't drift.
+name: Publish image
+
+on:
+  workflow_call:
+    inputs:
+      tags:
+        description: >-
+          Newline-separated image tags. "{sha7}" expands to the short commit
+          SHA, "{version}" to the tag name without its leading "v".
+        required: true
+        type: string
+      gha-cache:
+        description: >-
+          Use the GitHub Actions layer cache. Edge builds only — release
+          builds must stay from-scratch so unverified cached layers can never
+          end up in a versioned public image.
+        type: boolean
+        default: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: tags
+        env:
+          TAGS: ${{ inputs.tags }}
+        run: |
+          {
+            echo 'tags<<EOF'
+            echo "$TAGS" | sed -e "s/{sha7}/${GITHUB_SHA::7}/" \
+                               -e "s/{version}/${GITHUB_REF_NAME#v}/"
+            echo 'EOF'
+          } >> "$GITHUB_OUTPUT"
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.tags.outputs.tags }}
+          cache-from: ${{ inputs.gha-cache && 'type=gha' || '' }}
+          cache-to: ${{ inputs.gha-cache && 'type=gha,mode=max' || '' }}

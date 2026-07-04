@@ -214,4 +214,9 @@ TEST_DATABASE_URL=postgresql://user:pass@localhost/testdb uv run pytest \
 ## Releases
 
 See `RELEASE.md` and `CHANGELOG.md`. Images: `ghcr.io/nktrjsk/silent-link-watchdog`
-(multi-arch, published by CI on tags).
+(multi-arch). Version tags and `latest` are published by CI on release tags
+and built from scratch; every green push to `main` also publishes an `edge`
+image (plus a pinnable `edge-<sha>`) if you want to run ahead of releases.
+`edge` skips the release process entirely — it is whatever landed on `main`
+minutes ago, with no changelog and no vetting beyond CI. For anything
+internet-facing, pin a version tag.
