@@ -3,7 +3,8 @@ FROM python:3.12-slim
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     DB_PATH=/data/silentlink.db \
-    PORT=8080
+    PORT=8080 \
+    SILENTLINK_SKIP_DOTENV=1
 
 WORKDIR /app
 
@@ -16,7 +17,9 @@ RUN pip install --no-cache-dir -r requirements.txt \
 COPY app ./app
 
 # Balance history + config live here; mount a PVC at /data in k8s.
-RUN mkdir -p /data && useradd -u 10001 -r app && chown -R app /data /app
+# Only /data is writable by the runtime user — /app stays root-owned so the
+# app can never modify its own code or drop a .env next to it.
+RUN mkdir -p /data && useradd -u 10001 -r app && chown -R app /data
 USER app
 
 EXPOSE 8080
