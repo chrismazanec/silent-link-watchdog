@@ -15,7 +15,7 @@ the balance runs low or drops fast.
   above the FX-reconversion noise floor, with a cooldown.
 - **Failure handling** — auth failures alert immediately; transient outages
   alert only after they persist, with a recovery message afterward.
-- **Daily summary** and a **paid-by expiry** warning.
+- **Daily summary** (at a time and timezone you choose) and a **paid-by expiry** warning.
 - Server-rendered dashboard (balance, sparkline, recent alerts), SIM management,
   and a settings page — all auth-gated.
 - Prometheus `/metrics` and `/healthz`, unauthenticated and cluster-internal.
