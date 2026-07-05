@@ -36,8 +36,11 @@ DEFAULTS: dict[str, Any] = {
     # paid-by expiry warning (days before paidby date).
     "expiry_warn_days": 7,
 
-    # Daily summary local hour (0-23). null disables.
-    "daily_summary_hour": 9,
+    # Daily summary time of day, "HH:MM" in daily_summary_tz. Empty disables.
+    "daily_summary_time": "09:00",
+    # IANA timezone the summary time is interpreted in. "" = auto (UTC fallback
+    # until the settings page detects and stores the browser's zone).
+    "daily_summary_tz": "",
 
     # ntfy.
     "ntfy_server": "https://ntfy.sh",
@@ -79,6 +82,16 @@ def as_dict() -> dict[str, Any]:
     merged = dict(DEFAULTS)
     merged.update(db.all_settings())
     return merged
+
+
+def migrate() -> None:
+    """One-time conversions for renamed / retyped settings. Idempotent."""
+    stored = db.all_settings()
+    # daily_summary_hour (int 0-23 | null) -> daily_summary_time ("HH:MM" | "")
+    if "daily_summary_time" not in stored and "daily_summary_hour" in stored:
+        hour = stored["daily_summary_hour"]
+        db.set_setting("daily_summary_time",
+                       "" if hour is None else f"{int(hour):02d}:00")
 
 
 def low_tier_priority(tier: float) -> str:

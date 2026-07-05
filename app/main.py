@@ -16,6 +16,7 @@ import os
 import re
 import time
 from contextlib import asynccontextmanager
+from zoneinfo import ZoneInfo
 
 import httpx
 import qrcode
@@ -48,7 +49,7 @@ SETTINGS_FIELDS = [
     ("spike_cooldown", "Spike cooldown (s)", "int"),
     ("outage_window", "Outage notify delay (s)", "int"),
     ("expiry_warn_days", "Expiry warning (days before)", "int"),
-    ("daily_summary_hour", "Daily summary hour (0-23, blank=off)", "optint"),
+    ("daily_summary_time", "Daily summary time (HH:MM UTC, blank=off)", "time"),
     ("ntfy_server", "ntfy server URL", "str"),
     ("ntfy_topic", "ntfy topic", "str"),
     ("ntfy_token", "ntfy bearer token (optional)", "str"),
@@ -64,7 +65,8 @@ SETTINGS_FIELDS_GROUPED = [
     ("ntfy_token",         "ntfy bearer token",         "str",       "notify",     "(optional)",             "Only needed for protected topics. Stored as a secret."),
     ("webhook_url",        "Webhook URL",               "str",       "notify",     "(Slack/Discord/generic)", "Slack, Discord, or any generic JSON webhook. Leave blank to disable."),
     ("webhook_token",      "Webhook bearer token",      "str",       "notify",     "(optional)",             "Bearer token for generic webhooks (not needed for Slack/Discord)."),
-    ("daily_summary_hour", "Daily summary hour (0-23)", "optint",    "notify",     "9",                      "Send a daily balance summary at this UTC hour. Leave blank to disable."),
+    ("daily_summary_time", "Daily summary time",        "time",      "notify",     "09:00",                  "Send a daily balance summary at this time. Leave off to disable."),
+    ("daily_summary_tz",   "Daily summary timezone",    "tz",        "notify",     "",                       "IANA timezone the summary time is read in. Auto-detected from your browser."),
     ("low_balance_tiers",  "Alert tiers (USD)",         "floatlist", "thresholds", "3.0, 2.0, 1.0, 0.5, 0.25, 0.1", "Comma-separated USD thresholds. An alert fires when balance drops below each one. Re-arms after a top-up."),
     ("topup_rearm_delta",  "Top-up re-arm margin (USD)","float",     "thresholds", "0.10",                   "Minimum balance increase to count as a top-up and re-arm fired alert tiers."),
     ("poll_interval_slow", "Slow poll interval (s)",    "int",       "poll",       "900",                    "How often to check when the balance isn't changing. Default 900s = 15 min."),
@@ -76,6 +78,29 @@ SETTINGS_FIELDS_GROUPED = [
     ("spike_cooldown",     "Spike cooldown (s)",        "int",       "spike",      "1800",                   "Minimum time between spike alerts per SIM. Default 1800s = 30 min."),
     ("outage_window",      "Outage notify delay (s)",   "int",       "outage",     "600",                    "Alert once a silent.link API outage persists this long. Default 600s = 10 min."),
     ("expiry_warn_days",   "Expiry warning (days)",     "int",       "outage",     "7",                      "Alert this many days before the SIM's paid-through date expires."),
+]
+
+# Recommended values for single-value numeric fields, rendered as click-to-fill
+# buttons under the input. (native value, human label) — the label teaches the
+# unit (e.g. 900 → "15 min") while the value written matches what the parser reads.
+SETTINGS_PRESETS = {
+    "poll_interval_slow": [(300, "5 min"), (900, "15 min"), (1800, "30 min"), (3600, "1 h")],
+    "poll_interval_fast": [(30, "30 s"), (60, "1 min"), (120, "2 min"), (300, "5 min")],
+    "fast_decay_polls":   [(2, "2"), (3, "3"), (5, "5"), (10, "10")],
+    "spike_drop":         [(0.25, "$0.25"), (0.5, "$0.50"), (1.0, "$1"), (2.0, "$2")],
+    "spike_window":       [(300, "5 min"), (900, "15 min"), (1800, "30 min")],
+    "noise_floor":        [(0.01, "$0.01"), (0.02, "$0.02"), (0.05, "$0.05")],
+    "spike_cooldown":     [(900, "15 min"), (1800, "30 min"), (3600, "1 h")],
+    "outage_window":      [(300, "5 min"), (600, "10 min"), (1800, "30 min")],
+    "expiry_warn_days":   [(3, "3 days"), (7, "7 days"), (14, "14 days"), (30, "30 days")],
+    "topup_rearm_delta":  [(0.05, "$0.05"), (0.10, "$0.10"), (0.25, "$0.25")],
+}
+
+# One-click starter sets for the low-balance tier editor. (name, [tiers desc]).
+TIER_PRESETS = [
+    ("Frequent", [5.0, 3.0, 2.0, 1.0, 0.5, 0.25, 0.1]),
+    ("Balanced", [3.0, 2.0, 1.0, 0.5, 0.25, 0.1]),
+    ("Minimal",  [1.0, 0.5, 0.1]),
 ]
 
 
@@ -96,6 +121,21 @@ def _parse_field(kind: str, raw: str):
         return float(raw)
     if kind == "optint":
         return None if raw == "" else int(raw)
+    if kind == "time":
+        if raw == "":
+            return ""  # disabled
+        hh, mm = (int(x) for x in raw.split(":"))  # ValueError on bad shape
+        if not (0 <= hh <= 23 and 0 <= mm <= 59):
+            raise ValueError("time out of range")
+        return f"{hh:02d}:{mm:02d}"
+    if kind == "tz":
+        if raw == "":
+            return ""  # auto / UTC fallback
+        try:
+            ZoneInfo(raw)
+        except Exception as e:  # unknown zone, bad key, missing tzdata
+            raise ValueError("unknown timezone") from e
+        return raw
     if kind == "floatlist":
         return sorted({float(x) for x in raw.replace(",", " ").split()}, reverse=True)
     return raw
@@ -241,6 +281,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         db.init_db(settings.db_path)
+        appconfig.migrate()
         poller = Poller(settings)
         app.state.poller = poller
         task = asyncio.create_task(poller.run())
@@ -464,9 +505,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             else:
                 shown = "" if val is None else str(val)
             fields.append({"key": key, "label": label, "kind": kind, "group": group,
-                           "value": shown, "placeholder": placeholder, "hint": hint})
+                           "value": shown, "placeholder": placeholder, "hint": hint,
+                           "presets": SETTINGS_PRESETS.get(key)})
+        # Webhook format is auto-detected from the URL; pass the current detection
+        # so the channel picker can preselect the right box (defaults to generic).
+        webhook_url = (cfg.get("webhook_url") or "").strip()
+        webhook_kind = notify.webhook_format(webhook_url) if webhook_url else "generic"
         return templates.TemplateResponse(request, "settings.html", {
-            "fields": fields, "user": user,
+            "fields": fields,
+            "fields_by_key": {f["key"]: f for f in fields},
+            "webhook_kind": webhook_kind,
+            "tier_presets": TIER_PRESETS,
+            "user": user,
             "flashes": _pop_flashes(request),
         })
 
@@ -489,6 +539,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             _flash(request, "Settings saved.")
         return RedirectResponse("/settings", status_code=303)
 
+    @app.post("/settings/save")
+    async def save_settings_field(request: Request, user: dict = Depends(auth.require_user)):
+        """Auto-save endpoint: persists whichever known fields are present and
+        returns JSON so the settings page can save inline without a reload."""
+        form = await request.form()
+        known = {key: kind for key, _, kind, *_ in SETTINGS_FIELDS_GROUPED}
+        saved, errors = [], {}
+        for key, raw in form.items():
+            if key not in known:
+                continue  # ignore UI-only inputs (e.g. the webhook-kind picker)
+            try:
+                appconfig.set(key, _parse_field(known[key], raw))
+                saved.append(key)
+            except (ValueError, TypeError):
+                errors[key] = "Invalid value"
+        if saved:
+            request.app.state.poller.poll_now()  # poller reads config fresh each tick
+        return JSONResponse({"ok": not errors, "saved": saved, "errors": errors})
+
     @app.post("/poll-now")
     async def poll_now(request: Request, user: dict = Depends(auth.require_user)):
         request.app.state.poller.poll_now()
@@ -504,10 +573,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         models.log_event(None, "summary", "Test notification",
                          "sent" if result.sent else f"failed: {result.detail}", "default")
         now_str = _dt.datetime.now(_dt.timezone.utc).strftime("%H:%M")
-        if result.sent:
-            _flash(request, f"Test notification sent ✓ {now_str} — check your ntfy app.")
-        else:
-            _flash(request, f"Test notification failed: {result.detail}", "error")
+        msg = (f"Test notification sent ✓ {now_str} — check your ntfy app."
+               if result.sent else f"Test notification failed: {result.detail}")
+        if request.headers.get("x-requested-with") == "fetch":
+            return JSONResponse({"ok": result.sent, "message": msg})
+        _flash(request, msg, "success" if result.sent else "error")
         return RedirectResponse("/", status_code=303)
 
     # --- top-ups ----------------------------------------------------------
@@ -713,49 +783,51 @@ def _status_json(status: str) -> Response:
     return Response(content=json.dumps(body), media_type="application/json")
 
 
-def _sparkline(values: list[float], width: int = 240, height: int = 40, tier_line: float | None = None) -> str:
-    """Render balance history as an inline SVG polyline (no JS).
+def _sparkline(values: list[float], width: int = 600, height: int = 54, tier_line: float | None = None) -> str:
+    """Render balance history as an inline SVG instrument trace (no JS).
 
-    If tier_line is provided (a USD value), draws a horizontal reference line at
-    that y-position. The latest point is marked with a small circle. A static
-    '7d' label is shown in the bottom-left corner.
+    Draws a filled area under a 7-day balance trace: a shaded region
+    (``.spark-fill``), the trace line (``.spark-line``), a marker on the latest
+    reading (``.spark-dot``), a static '7d' range label (``.spark-label``), and,
+    when ``tier_line`` (a USD threshold) is given, a dashed reference line at
+    that level (``.spark-tier``). All colours come from the stylesheet so the
+    trace tracks light/dark; the SVG is decorative (aria-hidden) because the
+    balance figure and burn-rate row carry the same information as text.
     """
     pts = [v for v in values if v is not None]
     if len(pts) < 2:
         return ""
     lo, hi = min(pts), max(pts)
-    # If tier_line is set and extends the range, include it in scaling
+    # If tier_line is set and extends the range, include it in scaling.
     if tier_line is not None:
         lo = min(lo, tier_line)
         hi = max(hi, tier_line)
     span = (hi - lo) or 1.0
     n = len(pts)
-    coords = []
+    pad = 3
+    xy = []
     for i, v in enumerate(pts):
-        x = i / (n - 1) * (width - 4) + 2
-        y = height - 2 - (v - lo) / span * (height - 4)
-        coords.append(f"{x:.1f},{y:.1f}")
-    points = " ".join(coords)
+        x = pad + i / (n - 1) * (width - 2 * pad)
+        y = height - pad - (v - lo) / span * (height - 2 * pad)
+        xy.append((x, y))
+    line_pts = " ".join(f"{x:.1f},{y:.1f}" for x, y in xy)
+    # Area polygon: drop from the first point to the baseline, trace the curve,
+    # then drop from the last point back to the baseline and close.
+    area_pts = f"{xy[0][0]:.1f},{height:.1f} {line_pts} {xy[-1][0]:.1f},{height:.1f}"
 
     extras = ""
-    # Tier reference line
     if tier_line is not None:
-        ty = height - 2 - (tier_line - lo) / span * (height - 4)
-        extras += (
-            f'<line x1="2" y1="{ty:.1f}" x2="{width - 2}" y2="{ty:.1f}" '
-            f'stroke="currentColor" stroke-width="1" stroke-dasharray="3,2" opacity="0.45"/>'
-        )
-    # Latest point marker
-    last_x, last_y = coords[-1].split(",")
-    extras += f'<circle cx="{last_x}" cy="{last_y}" r="3" fill="currentColor"/>'
-    # Time range label
-    extras += f'<text x="2" y="{height - 2}" font-size="9" fill="currentColor" opacity="0.6">7d</text>'
+        ty = height - pad - (tier_line - lo) / span * (height - 2 * pad)
+        extras += f'<line class="spark-tier" x1="{pad}" y1="{ty:.1f}" x2="{width - pad}" y2="{ty:.1f}"/>'
+    lx, ly = xy[-1]
+    extras += f'<circle class="spark-dot" cx="{lx:.1f}" cy="{ly:.1f}" r="3.5"/>'
+    extras += f'<text class="spark-label" x="{pad + 2}" y="{height - pad - 1}">7d</text>'
 
     return (
-        f'<svg viewBox="0 0 {width} {height}" width="{width}" height="{height}" '
-        f'class="spark" preserveAspectRatio="none">'
-        f'<polyline points="{points}" fill="none" stroke="currentColor" '
-        f'stroke-width="1.5" />'
+        f'<svg viewBox="0 0 {width} {height}" class="spark" preserveAspectRatio="none" '
+        f'role="img" aria-hidden="true">'
+        f'<polygon class="spark-fill" points="{area_pts}"/>'
+        f'<polyline class="spark-line" points="{line_pts}"/>'
         f'{extras}</svg>'
     )
 

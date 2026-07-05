@@ -49,6 +49,7 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from typing import Awaitable, Callable, Optional
 
 from . import appconfig, metrics, models, notify
@@ -502,11 +503,26 @@ class AlertEngine:
             models.update_alert_state(sim_id, paidby_notified=paidby_val)
 
     async def maybe_daily_summary(self) -> None:
-        hour = appconfig.get("daily_summary_hour")
-        if hour is None:
+        raw = appconfig.get("daily_summary_time")
+        if raw in (None, ""):
             return
-        now = _now()
-        if now.hour != int(hour):
+        s = str(raw)
+        try:
+            if ":" in s:
+                hh, mm = (int(x) for x in s.split(":", 1))
+            else:  # tolerate legacy bare-hour values
+                hh, mm = int(s), 0
+        except (ValueError, TypeError):
+            return
+        try:
+            tz = ZoneInfo(appconfig.get("daily_summary_tz") or "UTC")
+        except Exception:  # unknown / missing zone data → fall back to UTC
+            tz = timezone.utc
+        # Evaluate against the user's local wall clock, not UTC.
+        now = _now().astimezone(tz)
+        # Fire on the first poll at or after the target time; the last_summary
+        # date guard below keeps it to once per day even if polls are sparse.
+        if now.hour * 60 + now.minute < hh * 60 + mm:
             return
         today = now.date().isoformat()
         sims = models.list_sims(include_disabled=False)

@@ -206,7 +206,7 @@ async def test_daily_summary_once_per_day(memdb, monkeypatch):
     sid = models.add_sim("test", "tok")
     models.record_balance(sid, balance_raw=3.21, last_update=None,
                           last_mcc=None, last_mnc=None, used=True)
-    appconfig.set("daily_summary_hour", 9)
+    appconfig.set("daily_summary_time", "09:00")
     monkeypatch.setattr(alerts, "_now",
                         lambda: datetime(2026, 6, 11, 9, 5, tzinfo=timezone.utc))
     await eng.maybe_daily_summary()
@@ -214,6 +214,28 @@ async def test_daily_summary_once_per_day(memdb, monkeypatch):
     before = len(sender.calls)
     await eng.maybe_daily_summary()
     assert len(sender.calls) == before  # only once per day
+
+
+async def test_daily_summary_honours_timezone(memdb, monkeypatch):
+    sender = FakeSender()
+    eng = AlertEngine(sender)
+    sid = models.add_sim("test", "tok")
+    models.record_balance(sid, balance_raw=3.21, last_update=None,
+                          last_mcc=None, last_mnc=None, used=True)
+    appconfig.set("daily_summary_time", "09:00")
+    appconfig.set("daily_summary_tz", "America/New_York")  # EDT (UTC-4) in June
+
+    # 12:00 UTC == 08:00 New York → before the 09:00 local target, no summary.
+    monkeypatch.setattr(alerts, "_now",
+                        lambda: datetime(2026, 6, 11, 12, 0, tzinfo=timezone.utc))
+    await eng.maybe_daily_summary()
+    assert not sender.calls
+
+    # 13:05 UTC == 09:05 New York → at/after the local target, summary fires.
+    monkeypatch.setattr(alerts, "_now",
+                        lambda: datetime(2026, 6, 11, 13, 5, tzinfo=timezone.utc))
+    await eng.maybe_daily_summary()
+    assert any("Daily balance summary" in t for t in sender.kinds_titles())
 
 
 # ---------------------------------------------------------------------------

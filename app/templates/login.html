@@ -1,11 +1,11 @@
 {% extends "base.html" %}
 {% block title %}Sign in — silent.link watchdog{% endblock %}
 {% block content %}
-<div style="max-width:340px; margin:4rem auto 0">
-  <h1 style="margin-bottom:1.2rem; font-size:1.05rem; font-weight:400; color:var(--muted-text)">silent.link watchdog</h1>
+<div style="max-width:360px; margin:4.5rem auto 0">
+  <h1 style="margin:0 0 1.2rem; font-size:1.15rem;">silent.link watchdog</h1>
   <div class="card">
     {% if error %}
-    <p class="pri-max" role="alert" style="margin:0 0 .9rem; font-size:.9rem">{{ error }}</p>
+    <p class="pri-max" role="alert" style="margin:0 0 .9rem; font-size:.9rem; font-weight:650">{{ error }}</p>
     {% endif %}
     <form method="post" action="/login">
       <label for="password">Password</label>

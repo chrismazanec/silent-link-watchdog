@@ -1,95 +1,373 @@
 {% extends "base.html" %}
 {% block title %}Settings — silent.link watchdog{% endblock %}
+
+{# Render a plain grouped field (label + input + recommended presets + hint). #}
+{% macro field(f) %}
+  <label for="{{ f.key }}">{{ f.label }}</label>
+  <input type="{{ 'text' if f.kind in ('str','floatlist') else 'number' }}"
+         {% if f.kind == 'int' %}step="1"{% elif f.kind in ('float','floatlist') %}step="any"{% endif %}
+         id="{{ f.key }}" name="{{ f.key }}" value="{{ f.value }}"
+         placeholder="{{ f.placeholder }}">
+  {% if f.presets %}
+  <div class="presets" data-target="{{ f.key }}" role="group" aria-label="Recommended values for {{ f.label }}">
+    <span class="presets-lead">Recommended:</span>
+    {% for pval, plabel in f.presets %}
+      <button type="button" class="preset-btn" data-value="{{ pval }}" aria-pressed="false">{{ plabel }}</button>
+    {% endfor %}
+  </div>
+  {% endif %}
+  {% if f.hint %}<p class="muted field-hint">{{ f.hint }}</p>{% endif %}
+{% endmacro %}
+
 {% block content %}
 <h1 class="sr-only">Settings</h1>
-<p class="muted">Changes take effect on the next poll — no restart needed.</p>
+<p class="muted settings-status" id="save-status" aria-live="polite">Changes save automatically — no button, no restart.</p>
 
-<form method="post" action="/settings">
+<form method="post" action="/settings" id="settings-form">
 
-  {# ── Essentials ── #}
+  {# ── Notifications ── #}
   <div class="card">
     <div style="display:flex; align-items:baseline; gap:.8rem; flex-wrap:wrap; margin-bottom:.6rem;">
       <h2 style="margin:0">Notifications</h2>
-      <form class="inline" method="post" action="/test-notify">
-        <button class="btn-strip" type="submit" title="Send a test notification to verify your channel is working">
-          <span aria-hidden="true">&#x2713;</span> Test notify
-        </button>
-      </form>
+      <button class="btn-strip" type="button" id="test-notify"
+              title="Send a test notification to verify your channel is working">
+        <span aria-hidden="true">&#x2713;</span> Test notify
+      </button>
     </div>
+    <p class="muted" style="margin:0 0 1rem">Alerts fan out to every channel you configure below.</p>
 
-    {% for f in fields if f.group == 'notify' %}
-      <label for="{{ f.key }}">{{ f.label }}</label>
-      {% if f.key == 'ntfy_topic' %}
-        <div class="topic-row">
-          <input type="text" id="{{ f.key }}" name="{{ f.key }}" value="{{ f.value }}"
-                 placeholder="click Generate for an unguessable topic">
-          <button type="button" id="gen-topic" onclick="genTopic()">Generate</button>
-        </div>
-        <p class="muted field-hint">256-bit random topic — treat it like a password.
-          Subscribe to it in the ntfy app. Never shown again after you navigate away.</p>
-      {% else %}
-        <input type="{{ 'text' if f.kind == 'str' else 'number' }}"
-               {% if f.kind == 'int' %}step="1"{% elif f.kind == 'float' %}step="any"{% endif %}
-               id="{{ f.key }}" name="{{ f.key }}" value="{{ f.value }}"
-               placeholder="{{ f.placeholder }}">
-        {% if f.hint %}<p class="muted field-hint">{{ f.hint }}</p>{% endif %}
-      {% endif %}
-    {% endfor %}
+    {# — ntfy push — #}
+    <section class="notify-group">
+      <h3 class="notify-head">ntfy push</h3>
+      {{ field(fields_by_key['ntfy_server']) }}
+
+      <label for="ntfy_topic">{{ fields_by_key['ntfy_topic'].label }}</label>
+      <div class="topic-row">
+        <input type="text" id="ntfy_topic" name="ntfy_topic" value="{{ fields_by_key['ntfy_topic'].value }}"
+               placeholder="click Generate for an unguessable topic">
+        <button type="button" id="gen-topic" onclick="genTopic()">Generate</button>
+      </div>
+      <p class="muted field-hint">256-bit random topic — treat it like a password.
+        Subscribe to it in the ntfy app. Never shown again after you navigate away.</p>
+
+      {{ field(fields_by_key['ntfy_token']) }}
+    </section>
+
+    {# — Webhook — #}
+    <section class="notify-group notify-webhook" data-kind="{{ webhook_kind }}">
+      <h3 class="notify-head">Webhook</h3>
+      <p class="muted" style="margin:0 0 .5rem">Pick the receiver — the payload format is chosen for you.</p>
+
+      <fieldset class="segmented" role="radiogroup" aria-label="Webhook receiver">
+        <input type="radio" name="wh_kind" id="wh-slack"   value="slack"   {% if webhook_kind == 'slack' %}checked{% endif %}>
+        <label for="wh-slack">Slack</label>
+        <input type="radio" name="wh_kind" id="wh-discord" value="discord" {% if webhook_kind == 'discord' %}checked{% endif %}>
+        <label for="wh-discord">Discord</label>
+        <input type="radio" name="wh_kind" id="wh-generic" value="generic" {% if webhook_kind == 'generic' %}checked{% endif %}>
+        <label for="wh-generic">Generic</label>
+      </fieldset>
+
+      <label for="webhook_url" style="margin-top:.9rem">Webhook URL</label>
+      <input type="text" id="webhook_url" name="webhook_url" value="{{ fields_by_key['webhook_url'].value }}"
+             placeholder="https://…">
+      <p class="muted field-hint wh-hint" data-for="slack">Your Slack <em>Incoming Webhook</em> URL (<code>hooks.slack.com/services/…</code>).</p>
+      <p class="muted field-hint wh-hint" data-for="discord">Your Discord channel webhook URL (<code>discord.com/api/webhooks/…</code>).</p>
+      <p class="muted field-hint wh-hint" data-for="generic">Any endpoint that accepts a JSON <code>POST</code>. Leave blank to disable.</p>
+
+      <div class="wh-token">
+        {{ field(fields_by_key['webhook_token']) }}
+      </div>
+    </section>
+
+    {# — Daily summary — #}
+    <section class="notify-group">
+      <h3 class="notify-head">Daily summary</h3>
+      {% set summary = fields_by_key['daily_summary_time'].value %}
+      <label class="switch">
+        <input type="checkbox" id="summary-on" {% if summary %}checked{% endif %}>
+        <span>Send a daily balance recap</span>
+      </label>
+      <div class="time-row">
+        <span class="muted">at</span>
+        <input type="time" id="summary-time" class="time-input"
+               value="{{ summary or '09:00' }}" {% if not summary %}disabled{% endif %}>
+        <select id="summary-tz" class="select tz-select" aria-label="Timezone"
+                data-value="{{ fields_by_key['daily_summary_tz'].value }}"></select>
+      </div>
+      <p class="muted field-hint" id="summary-hint">A once-a-day recap across all SIMs, sent at or just after this time.</p>
+    </section>
   </div>
 
+  {# ── Alert thresholds ── #}
   <div class="card">
     <h2 style="margin-top:0">Alert thresholds</h2>
-    {% for f in fields if f.group == 'thresholds' %}
-      <label for="{{ f.key }}">{{ f.label }}</label>
-      <input type="{{ 'text' if f.kind in ('str','floatlist') else 'number' }}"
-             {% if f.kind == 'int' %}step="1"{% elif f.kind == 'float' %}step="any"{% endif %}
-             id="{{ f.key }}" name="{{ f.key }}" value="{{ f.value }}"
-             placeholder="{{ f.placeholder }}">
-      {% if f.hint %}<p class="muted field-hint">{{ f.hint }}</p>{% endif %}
-    {% endfor %}
+
+    {% set tiers = fields_by_key['low_balance_tiers'] %}
+    <label id="tiers-label">{{ tiers.label }}</label>
+    <div id="tiers-chips" class="chips" role="list" aria-labelledby="tiers-label"></div>
+    <div class="presets tier-presets" role="group" aria-label="Tier presets">
+      <span class="presets-lead">Presets:</span>
+      {% for name, vals in tier_presets %}
+        <button type="button" class="preset-btn" data-tiers="{{ vals|join(',') }}" aria-pressed="false">{{ name }}</button>
+      {% endfor %}
+    </div>
+    <div class="chip-add">
+      <input type="number" id="tier-input" step="any" min="0" inputmode="decimal"
+             placeholder="add a tier, e.g. 1.50" aria-label="New alert tier in USD">
+      <button type="button" id="tier-add" onclick="addTier()">Add</button>
+    </div>
+    <input type="hidden" id="low_balance_tiers" name="low_balance_tiers" value="{{ tiers.value }}">
+    <p class="muted field-hint">An alert fires when a balance drops below each tier. Re-arms after a top-up.</p>
+
+    {{ field(fields_by_key['topup_rearm_delta']) }}
   </div>
 
   {# ── Advanced (collapsed) ── #}
   <details class="card advanced-card">
     <summary class="advanced-summary">Advanced settings</summary>
-    <p class="muted" style="margin:.4rem 0 .8rem">
-      These are pre-tuned defaults. Only change them if you know what you're doing.
-    </p>
+    <div class="advanced-body">
+      <p class="muted" style="margin:0 0 1rem">
+        These are pre-tuned defaults. Only change them if you know what you're doing.
+      </p>
 
-    <h2>Poll cadence</h2>
-    {% for f in fields if f.group == 'poll' %}
-      <label for="{{ f.key }}">{{ f.label }}</label>
-      <input type="number" step="1" id="{{ f.key }}" name="{{ f.key }}" value="{{ f.value }}">
-      {% if f.hint %}<p class="muted field-hint">{{ f.hint }}</p>{% endif %}
-    {% endfor %}
+      <h3 class="notify-head">Poll cadence</h3>
+      {% for f in fields if f.group == 'poll' %}{{ field(f) }}{% endfor %}
 
-    <h2>Spike detection</h2>
-    {% for f in fields if f.group == 'spike' %}
-      <label for="{{ f.key }}">{{ f.label }}</label>
-      <input type="{{ 'number' if f.kind in ('int','float') else 'text' }}"
-             {% if f.kind == 'int' %}step="1"{% elif f.kind == 'float' %}step="any"{% endif %}
-             id="{{ f.key }}" name="{{ f.key }}" value="{{ f.value }}">
-      {% if f.hint %}<p class="muted field-hint">{{ f.hint }}</p>{% endif %}
-    {% endfor %}
+      <h3 class="notify-head">Spike detection</h3>
+      {% for f in fields if f.group == 'spike' %}{{ field(f) }}{% endfor %}
 
-    <h2>Outage &amp; expiry</h2>
-    {% for f in fields if f.group == 'outage' %}
-      <label for="{{ f.key }}">{{ f.label }}</label>
-      <input type="number" step="1" id="{{ f.key }}" name="{{ f.key }}" value="{{ f.value }}">
-      {% if f.hint %}<p class="muted field-hint">{{ f.hint }}</p>{% endif %}
-    {% endfor %}
+      <h3 class="notify-head">Outage &amp; expiry</h3>
+      {% for f in fields if f.group == 'outage' %}{{ field(f) }}{% endfor %}
+    </div>
   </details>
-
-  <button type="submit" class="btn-primary" style="margin-top:.4rem">Save settings</button>
 </form>
 
 <script>
+// ── Auto-save ─────────────────────────────────────────────────────────────
+const Save = (function () {
+  const status = document.getElementById('save-status');
+  const IDLE = 'Changes save automatically — no button, no restart.';
+  let timer, pending = 0;
+  function set(state, msg) {
+    clearTimeout(timer);
+    status.className = 'settings-status is-' + state;
+    if (state === 'idle')  { status.className = 'muted settings-status'; status.textContent = IDLE; }
+    if (state === 'saving') status.textContent = 'Saving…';
+    if (state === 'saved')  { status.textContent = 'Saved ✓'; timer = setTimeout(() => set('idle'), 1600); }
+    if (state === 'error')  status.textContent = msg || 'Couldn’t save — check the highlighted field.';
+  }
+  function field(key, value, el, quiet) {
+    if (!quiet) { pending++; set('saving'); }
+    const body = new URLSearchParams(); body.set(key, value);
+    fetch('/settings/save', { method: 'POST', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body })
+      .then(r => r.ok ? r.json() : Promise.reject())
+      .then(d => {
+        if (el) el.classList.toggle('input-error', !!(d.errors && d.errors[key]));
+        if (quiet) return;
+        if (d.ok) { if (--pending <= 0) { pending = 0; set('saved'); } }
+        else { pending = Math.max(0, pending - 1); set('error'); }
+      })
+      .catch(() => { if (!quiet) { pending = Math.max(0, pending - 1); set('error', 'Couldn’t reach the server — not saved.'); } });
+  }
+  return { field, set };
+})();
+
 function genTopic() {
   const bytes = new Uint8Array(32);
   crypto.getRandomValues(bytes);
   let b64 = btoa(String.fromCharCode.apply(null, bytes))
     .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-  document.getElementById('ntfy_topic').value = 'silentlink-' + b64;
+  const el = document.getElementById('ntfy_topic');
+  el.value = 'silentlink-' + b64;
+  el.dispatchEvent(new Event('change', { bubbles: true }));
 }
+
+// ── Webhook receiver picker ──────────────────────────────────────────────
+(function () {
+  const box = document.querySelector('.notify-webhook');
+  if (!box) return;
+  const url = document.getElementById('webhook_url');
+  const PLACEHOLDER = {
+    slack:   'https://hooks.slack.com/services/…',
+    discord: 'https://discord.com/api/webhooks/…',
+    generic: 'https://your-endpoint.example/hook',
+  };
+  function sync() {
+    const kind = (box.querySelector('input[name=wh_kind]:checked') || {}).value || 'generic';
+    box.dataset.kind = kind;
+    if (url) url.placeholder = PLACEHOLDER[kind] || 'https://…';
+  }
+  box.querySelectorAll('input[name=wh_kind]').forEach(r => r.addEventListener('change', sync));
+  sync();
+})();
+
+// ── Alert-tier chip editor ───────────────────────────────────────────────
+(function () {
+  const hidden = document.getElementById('low_balance_tiers');
+  const wrap = document.getElementById('tiers-chips');
+  const input = document.getElementById('tier-input');
+  if (!hidden || !wrap || !input) return;
+
+  let tiers = (hidden.value || '').split(',')
+    .map(s => parseFloat(s.trim()))
+    .filter(n => !isNaN(n) && n > 0);
+
+  function commit() {
+    tiers = Array.from(new Set(tiers)).sort((a, b) => b - a);
+    hidden.value = tiers.join(', ');
+    render();
+    Save.field('low_balance_tiers', hidden.value, wrap);
+  }
+  function fmt(n) { return '$' + (Number.isInteger(n) ? n : n.toFixed(2)); }
+  const norm = list => list.slice().sort((a, b) => b - a).join(',');
+  const presetBtns = document.querySelectorAll('.tier-presets .preset-btn');
+  function parseTiers(s) {
+    return (s || '').split(',').map(x => parseFloat(x.trim())).filter(n => !isNaN(n) && n > 0);
+  }
+  function syncPresets() {
+    const cur = norm(tiers);
+    presetBtns.forEach(b => b.setAttribute('aria-pressed',
+      String(norm(parseTiers(b.dataset.tiers)) === cur)));
+  }
+  function render() {
+    syncPresets();
+    wrap.innerHTML = '';
+    if (!tiers.length) {
+      const empty = document.createElement('span');
+      empty.className = 'muted chips-empty';
+      empty.textContent = 'No tiers — add one below to get low-balance alerts.';
+      wrap.appendChild(empty);
+      return;
+    }
+    tiers.forEach((n, i) => {
+      const chip = document.createElement('span');
+      chip.className = 'chip'; chip.setAttribute('role', 'listitem');
+      chip.append(fmt(n));
+      const x = document.createElement('button');
+      x.type = 'button'; x.className = 'chip-x'; x.innerHTML = '&times;';
+      x.setAttribute('aria-label', 'Remove tier ' + fmt(n));
+      x.onclick = () => { tiers.splice(i, 1); commit(); };
+      chip.appendChild(x);
+      wrap.appendChild(chip);
+    });
+  }
+  window.addTier = function () {
+    const n = parseFloat(input.value);
+    if (!isNaN(n) && n > 0) { tiers.push(n); commit(); }
+    input.value = ''; input.focus();
+  };
+  input.addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); window.addTier(); }
+  });
+  presetBtns.forEach(b => b.addEventListener('click', () => {
+    tiers = parseTiers(b.dataset.tiers); commit();
+  }));
+  render();
+})();
+
+// ── Recommended-value buttons for single numeric fields ──────────────────
+(function () {
+  document.querySelectorAll('.presets[data-target]').forEach(group => {
+    const input = document.getElementById(group.dataset.target);
+    if (!input) return;
+    const btns = group.querySelectorAll('.preset-btn');
+    function syncActive() {
+      const v = parseFloat(input.value);
+      btns.forEach(b => b.setAttribute('aria-pressed',
+        String(!isNaN(v) && parseFloat(b.dataset.value) === v)));
+    }
+    btns.forEach(b => b.addEventListener('click', () => {
+      input.value = b.dataset.value;
+      input.dispatchEvent(new Event('change', { bubbles: true }));  // fills + saves
+    }));
+    input.addEventListener('input', syncActive);
+    input.addEventListener('change', syncActive);
+    syncActive();
+  });
+})();
+
+// ── Generic auto-save: every named field saves on change ─────────────────
+(function () {
+  const form = document.getElementById('settings-form');
+  form.querySelectorAll('input[name], select[name]').forEach(el => {
+    if (el.name === 'wh_kind') return;   // UI-only picker, not a stored setting
+    if (el.type === 'hidden') return;    // tier CSV saves via the chip editor
+    el.addEventListener('change', () => Save.field(el.name, el.value, el));
+  });
+  // Enter shouldn't reload the page; flush the focused field instead.
+  form.addEventListener('submit', e => {
+    e.preventDefault();
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  });
+})();
+
+// ── Daily-summary composite (on/off + local time + timezone) ─────────────
+(function () {
+  const on = document.getElementById('summary-on');
+  const time = document.getElementById('summary-time');
+  const tz = document.getElementById('summary-tz');
+  const hint = document.getElementById('summary-hint');
+  if (!on || !time || !tz) return;
+
+  const detected = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone; } catch (e) { return 'UTC'; } })() || 'UTC';
+  const stored = tz.dataset.value || '';
+  let zones = [];
+  try { zones = Intl.supportedValuesOf('timeZone'); } catch (e) { /* older engine */ }
+  if (!zones.length) zones = ['UTC'];
+  [detected, stored, 'UTC'].forEach(z => { if (z && !zones.includes(z)) zones.unshift(z); });
+  const current = stored || detected;
+  tz.innerHTML = '';
+  zones.forEach(z => {
+    const o = document.createElement('option');
+    o.value = z; o.textContent = z.replace(/_/g, ' ');
+    if (z === current) o.selected = true;
+    tz.appendChild(o);
+  });
+
+  function offsetLabel(zone) {
+    try {
+      const parts = new Intl.DateTimeFormat('en-US', { timeZone: zone, timeZoneName: 'shortOffset' })
+        .formatToParts(new Date());
+      return (parts.find(p => p.type === 'timeZoneName') || {}).value || '';
+    } catch (e) { return ''; }
+  }
+  function updateHint() {
+    if (!on.checked) { hint.textContent = 'A once-a-day recap across all SIMs. Off by default.'; return; }
+    const off = offsetLabel(tz.value);
+    hint.textContent = `Sent daily at ${time.value || '09:00'} in ${tz.value.replace(/_/g, ' ')}`
+      + (off ? ` (${off})` : '') + ', at or just after that time.';
+  }
+  function saveTime() {
+    time.disabled = tz.disabled = !on.checked;
+    Save.field('daily_summary_time', on.checked ? (time.value || '09:00') : '', time);
+    updateHint();
+  }
+  on.addEventListener('change', saveTime);
+  time.addEventListener('change', saveTime);
+  tz.addEventListener('change', () => { Save.field('daily_summary_tz', tz.value, tz); updateHint(); });
+
+  // Auto-detect: adopt the browser zone the first time (nothing stored yet),
+  // persisting it quietly so the scheduler stops falling back to UTC.
+  if (!stored && detected) Save.field('daily_summary_tz', detected, tz, true);
+  tz.disabled = !on.checked;
+  updateHint();
+})();
+
+// ── Test notify (fetch; avoids a nested form) ────────────────────────────
+(function () {
+  const btn = document.getElementById('test-notify');
+  if (!btn) return;
+  btn.addEventListener('click', () => {
+    btn.disabled = true; Save.set('saving');
+    document.getElementById('save-status').textContent = 'Sending test…';
+    fetch('/test-notify', { method: 'POST', credentials: 'same-origin',
+        headers: { 'X-Requested-With': 'fetch' } })
+      .then(r => r.json())
+      .then(d => Save.set(d.ok ? 'saved' : 'error', d.message))
+      .catch(() => Save.set('error', 'Couldn’t send the test notification.'))
+      .finally(() => { btn.disabled = false; });
+  });
+})();
 </script>
 {% endblock %}

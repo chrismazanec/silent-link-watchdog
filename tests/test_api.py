@@ -84,7 +84,7 @@ def test_settings_roundtrip(client):
         "ntfy_topic": "my-secret-topic-123",
         "spike_drop": "0.75",
         "low_balance_tiers": "3, 1, 0.5",
-        "daily_summary_hour": "",
+        "daily_summary_time": "",
     }, follow_redirects=False)
     assert r.status_code == 303
     page = client.get("/settings")
