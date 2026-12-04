@@ -8,14 +8,19 @@
 #                                              # (set POSTGRES_PASSWORD + DATABASE_URL in .env)
 services:
   app:
-    image: ghcr.io/nktrjsk/silent-link-watchdog:latest
+    build:
+      context: ../..
+    image: silent-link-watchdog:local
+    labels:  # ops: rebuilt daily by ops-rebuild-local, Watchtower skips it
+      ops.rebuild: daily
+      com.centurylinklabs.watchtower.enable: "false"
     env_file: .env
     ports:
-      - "8080:8080"
+      - "8090:8080"
     volumes:
-      # Named volume: inherits the image's /data ownership (uid 10001).
-      # A bind mount (./data:/data) works too but you must chown it to 10001.
-      - data:/data
+      # Bind mount to ./data, chowned to uid 10001 (the image's /data owner).
+      # Kept local (not a named volume) so it survives a Docker data-dir wipe.
+      - ./data:/data
     restart: unless-stopped
 
   tor:
@@ -49,5 +54,4 @@ services:
     restart: unless-stopped
 
 volumes:
-  data:
   pgdata:
