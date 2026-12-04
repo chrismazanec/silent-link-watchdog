@@ -79,6 +79,14 @@
       </div>
     </section>
 
+    {# — Pushover — #}
+    <section class="notify-group">
+      <h3 class="notify-head">Pushover</h3>
+      <p class="muted" style="margin:0 0 .5rem">Both fields required. Leave either blank to disable.</p>
+      {{ field(fields_by_key['pushover_api_token']) }}
+      {{ field(fields_by_key['pushover_user_key']) }}
+    </section>
+
     {# — Daily summary — #}
     <section class="notify-group">
       <h3 class="notify-head">Daily summary</h3>

@@ -50,6 +50,10 @@ DEFAULTS: dict[str, Any] = {
     # Webhook (generic JSON; Slack/Discord payloads auto-detected from the URL).
     "webhook_url": "",
     "webhook_token": "",          # optional bearer token, generic format only
+
+    # Pushover (https://pushover.net). Both required to enable this backend.
+    "pushover_api_token": "",     # app token, from pushover.net/apps
+    "pushover_user_key": "",      # user/group key, from the pushover.net dashboard
 }
 
 # Default ntfy priority per alert situation. ntfy priorities: 1=min .. 5=max.

@@ -65,6 +65,8 @@ SETTINGS_FIELDS_GROUPED = [
     ("ntfy_token",         "ntfy bearer token",         "str",       "notify",     "(optional)",             "Only needed for protected topics. Stored as a secret."),
     ("webhook_url",        "Webhook URL",               "str",       "notify",     "(Slack/Discord/generic)", "Slack, Discord, or any generic JSON webhook. Leave blank to disable."),
     ("webhook_token",      "Webhook bearer token",      "str",       "notify",     "(optional)",             "Bearer token for generic webhooks (not needed for Slack/Discord)."),
+    ("pushover_api_token", "Pushover API token",        "str",       "notify",     "from pushover.net/apps",  "Application token for your Pushover app. Leave blank to disable."),
+    ("pushover_user_key",  "Pushover user key",         "str",       "notify",     "from pushover.net",       "Your Pushover user (or group) key."),
     ("daily_summary_time", "Daily summary time",        "time",      "notify",     "09:00",                  "Send a daily balance summary at this time. Leave off to disable."),
     ("daily_summary_tz",   "Daily summary timezone",    "tz",        "notify",     "",                       "IANA timezone the summary time is read in. Auto-detected from your browser."),
     ("low_balance_tiers",  "Alert tiers (USD)",         "floatlist", "thresholds", "3.0, 2.0, 1.0, 0.5, 0.25, 0.1", "Comma-separated USD thresholds. An alert fires when balance drops below each one. Re-arms after a top-up."),
@@ -413,7 +415,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             and (_appconfig.get("ntfy_topic") or "").strip()
         )
         webhook_configured = bool((_appconfig.get("webhook_url") or "").strip())
-        no_channel = not ntfy_configured and not webhook_configured
+        pushover_configured = bool(
+            (_appconfig.get("pushover_api_token") or "").strip()
+            and (_appconfig.get("pushover_user_key") or "").strip()
+        )
+        no_channel = not ntfy_configured and not webhook_configured and not pushover_configured
 
         # last_poll_at: most recent polled_at from any sim's latest balance
         last_poll_at = None
