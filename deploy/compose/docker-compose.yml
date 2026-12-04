@@ -11,9 +11,8 @@ services:
     build:
       context: ../..
     image: silent-link-watchdog:local
-    labels:  # ops: rebuilt daily by ops-rebuild-local, Watchtower skips it
-      ops.rebuild: daily
-      com.centurylinklabs.watchtower.enable: "false"
+    labels:  # ops-agent nightly: rebuilt daily (build --pull + up -d)
+      ops.update: rebuild
     env_file: .env
     ports:
       - "8090:8080"
