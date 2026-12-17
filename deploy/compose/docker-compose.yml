@@ -8,6 +8,7 @@
 #                                              # (set POSTGRES_PASSWORD + DATABASE_URL in .env)
 services:
   app:
+    container_name: silent-link-watchdog
     build:
       context: ../..
     image: silent-link-watchdog:local
